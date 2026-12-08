@@ -321,6 +321,131 @@ impl CloudUser {
   }
 }
 
+/// The runtime gate for Donut Cloud.
+///
+/// Cloud stays compiled — this module, the sync engine, the team modules and
+/// remote control all build exactly as before — but while `CLOUD_ENABLED` is
+/// `false` the app runs as a local-only build:
+///
+/// - the stored session is never loaded (`CloudAuthManager::new`), so every
+///   path sees the signed-out state,
+/// - the cloud commands below are refused at the invoke layer, composed into
+///   the one guard every invoke already passes through
+///   (`team_roles::guarded` -> `gate::refusal`),
+/// - the token refresh loop idles: it checks `is_logged_in` each tick, and a
+///   gated build can never be signed in.
+///
+/// Commands a self-hosted sync server shares (sync settings, profile sync,
+/// encryption keys, restore points, leases) and plain local reads
+/// (`cloud_get_user`, which returns the empty session) stay open. Turning
+/// the flag back on restores cloud behaviour with no other change; the
+/// stored token files are left untouched the whole time.
+pub mod gate {
+  /// Whether Donut Cloud (account sign-in and everything that requires it) is
+  /// available in this build. `false` keeps the cloud code compiled but off.
+  pub const CLOUD_ENABLED: bool = false;
+
+  /// The Tauri commands that reach Donut Cloud or exist only for a signed-in
+  /// account, refused while the gate is off.
+  const CLOUD_COMMANDS: &[&str] = &[
+    // Signing in and the account session
+    "cloud_exchange_device_code",
+    "cloud_refresh_profile",
+    "cloud_logout",
+    // The account's paid extras
+    "cloud_get_proxy_usage",
+    "cloud_get_countries",
+    "create_cloud_location_proxy",
+    "observe_cloud_plan",
+    // Team seats
+    "get_team_locks",
+    "get_team_lock_status",
+    "list_team_activity",
+    "export_team_activity_csv",
+    "list_team_members",
+    "set_team_member_access",
+    // Remote control through Donut cloud
+    "start_mcp_remote_bridge",
+    "stop_mcp_remote_bridge",
+    "get_remote_control_entitlement",
+    "get_mcp_remote_credential",
+    "rotate_mcp_remote_credential",
+    "forget_mcp_remote_credential",
+    // Sessions on cloud VMs
+    "start_profile_remote_session",
+    "list_remote_sessions",
+    "get_remote_session",
+    "stop_remote_session",
+    "start_remote_session_events",
+    "take_over_profile_lease",
+  ];
+
+  /// The refusal for `command`, when the cloud gate is off.
+  pub fn refusal(command: &str) -> Option<String> {
+    if CLOUD_ENABLED || !CLOUD_COMMANDS.contains(&command) {
+      return None;
+    }
+    log::info!("Command refused, cloud is disabled command={command}");
+    Some(crate::backend_error("CLOUD_DISABLED"))
+  }
+
+  #[cfg(test)]
+  mod tests {
+    use super::*;
+
+    #[test]
+    fn the_gate_starts_off() {
+      assert!(!CLOUD_ENABLED);
+    }
+
+    #[test]
+    fn cloud_off_refuses_every_cloud_command() {
+      for command in CLOUD_COMMANDS {
+        assert!(refusal(command).is_some(), "{command} is not refused");
+      }
+    }
+
+    #[test]
+    fn self_hosted_sync_and_local_reads_stay_open() {
+      // The self-hosted sync server shares the sync engine with Donut cloud,
+      // and the cached reads degrade to their signed-out answers on their
+      // own, so neither may be gated.
+      for command in [
+        "get_sync_settings",
+        "save_sync_settings",
+        "check_sync_server_connection",
+        "restart_sync_service",
+        "request_profile_sync",
+        "cancel_profile_sync",
+        "set_e2e_password",
+        "verify_e2e_password",
+        "list_restore_points",
+        "start_sync_session",
+        "cloud_get_user",
+        "cloud_get_wayfern_token",
+        "cloud_refresh_wayfern_token",
+      ] {
+        assert!(refusal(command).is_none(), "{command} is refused");
+      }
+    }
+
+    #[test]
+    fn every_gated_command_is_registered() {
+      let lib = include_str!("lib.rs");
+      let start = lib.find("tauri::generate_handler![").unwrap();
+      let registry = &lib[start..start + lib[start..].find("])").unwrap()];
+      let registered: Vec<&str> = registry
+        .lines()
+        .map(|line| line.trim().trim_end_matches(','))
+        .map(|line| line.rsplit("::").next().unwrap_or(line))
+        .collect();
+      for command in CLOUD_COMMANDS {
+        assert!(registered.contains(command), "{command} is not registered");
+      }
+    }
+  }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CloudAuthState {
   pub user: CloudUser,
@@ -458,7 +583,15 @@ pub static CLOUD_AUTH: std::sync::LazyLock<CloudAuthManager> =
 
 impl CloudAuthManager {
   fn new() -> Self {
-    let state = Self::load_auth_state_from_disk();
+    // The cloud gate keeps the app signed out without a cargo feature: the
+    // stored session is never loaded, so every path sees the signed-out
+    // state. The token files on disk are left alone, so turning the gate
+    // back on restores the previous session untouched.
+    let state = if gate::CLOUD_ENABLED {
+      Self::load_auth_state_from_disk()
+    } else {
+      None
+    };
     observe_account(state.as_ref().map(|auth| &auth.user));
     // Bound every cloud API call so no single slow / hung request can stall
     // the startup chain (sync-token → proxy-config → wayfern-token), which
