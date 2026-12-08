@@ -61,7 +61,7 @@ pub(crate) fn parse_retry_after(value: &str, now: chrono::DateTime<Utc>) -> Opti
   }
   let at = chrono::DateTime::parse_from_rfc2822(value).ok()?;
   let seconds = u64::try_from((at.with_timezone(&Utc) - now).num_seconds()).unwrap_or(0);
-  Some(Duration::from_secs(seconds))
+  Some(Duration::from_secs(seconds).min(MAX_RETRY_AFTER))
 }
 
 pub(crate) fn retry_after(headers: &reqwest::header::HeaderMap) -> Duration {
