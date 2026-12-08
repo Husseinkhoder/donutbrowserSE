@@ -34,6 +34,16 @@ impl CommercialLicenseManager {
   }
 
   pub async fn get_trial_status(&self, app_handle: &AppHandle) -> Result<TrialStatus, String> {
+    // The unlock build carries no commercial restriction: the trial never
+    // expires, so the expiration modal never opens and nothing is blocked.
+    if crate::cloud_auth::gate::LOCAL_UNLOCKED {
+      return Ok(TrialStatus::Active {
+        remaining_seconds: TRIAL_DURATION_SECONDS,
+        days_remaining: TRIAL_DURATION_SECONDS / (24 * 60 * 60),
+        hours_remaining: TRIAL_DURATION_SECONDS % (24 * 60 * 60) / (60 * 60),
+        minutes_remaining: TRIAL_DURATION_SECONDS % (60 * 60) / 60,
+      });
+    }
     let first_launch = self.get_or_set_first_launch(app_handle).await?;
     let now = Self::get_current_timestamp();
 
