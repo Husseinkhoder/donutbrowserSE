@@ -398,7 +398,7 @@ export function CookieBotPage({
   return (
     <>
       <Dialog open={isOpen} onOpenChange={onClose} subPage={subPage}>
-        <DialogContent className="flex max-h-[85vh] max-w-in(80rem,calc(100%-4rem))] flex-col">
+        <DialogContent className="flex max-h-[85vh] max-w-[min(80rem,calc(100%-4rem))] flex-col">
           {!subPage && (
             <DialogHeader>
               <DialogTitle>{t("cookieBot.title")}</DialogTitle>
