@@ -18,3 +18,12 @@
  * to restore cloud.
  */
 export const CLOUD_ENABLED: boolean = false;
+
+/**
+ * Local plan unlock: with no cloud session, every capability that executes on
+ * this machine is granted and unlimited — browser automation, the Cookie Bot,
+ * cross-OS fingerprints, the agent and scheduled recipes — and the UI shows
+ * "Unlimited" for the hour and request quotas. Cloud-hosted features stay
+ * behind `CLOUD_ENABLED`. Flip to `false` to restore plan gating.
+ */
+export const LOCAL_UNLOCKED: boolean = true;

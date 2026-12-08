@@ -1,3 +1,4 @@
+import { LOCAL_UNLOCKED } from "@/lib/feature-flags";
 import type { CloudUser, Entitlements } from "@/types";
 
 const DEFAULT_REQUESTS_PER_HOUR = 100;
@@ -24,6 +25,26 @@ const NONE: Entitlements = {
   remoteControl: false,
   scheduledAutomation: false,
   agent: false,
+  profileLimit: 0,
+  requestsPerHour: 0,
+  remoteBrowserHours: 0,
+};
+
+// The local unlock's capability set, the mirror of the backend's
+// `Entitlements::unlocked`: everything that executes on this machine is on
+// with no account, and the cloud-only columns stay off with CLOUD_ENABLED.
+const UNLOCKED: Entitlements = {
+  active: true,
+  browserAutomation: true,
+  crossOsFingerprints: true,
+  cloudBackup: false,
+  teamCollaboration: false,
+  cookieBot: true,
+  remoteInteractive: true,
+  remoteControl: false,
+  scheduledAutomation: true,
+  agent: true,
+  agentIntegrations: true,
   profileLimit: 0,
   requestsPerHour: 0,
   remoteBrowserHours: 0,
@@ -98,6 +119,7 @@ const DEFAULT_PAID: Capabilities = {
 export function getEntitlements(
   user: CloudUser | null | undefined,
 ): Entitlements {
+  if (LOCAL_UNLOCKED) return UNLOCKED;
   if (user?.entitlements) {
     const server = user.entitlements;
     // A backend (or a cached login) older than the current release omits these
@@ -182,7 +204,6 @@ export function canUseScheduledAutomation(
  * signed out is never.
  */
 export function hasAgentAccess(user: CloudUser | null | undefined): boolean {
-  if (!user) return false;
   return getEntitlements(user).agent;
 }
 
@@ -190,7 +211,6 @@ export function hasAgentAccess(user: CloudUser | null | undefined): boolean {
 export function hasAgentIntegrations(
   user: CloudUser | null | undefined,
 ): boolean {
-  if (!user) return false;
   const entitlements = getEntitlements(user);
   return entitlements.agent && entitlements.agentIntegrations === true;
 }
