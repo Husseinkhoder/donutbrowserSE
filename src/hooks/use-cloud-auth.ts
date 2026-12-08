@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useState } from "react";
+import { CLOUD_ENABLED } from "@/lib/feature-flags";
 import type { CloudAuthState, CloudUser } from "@/types";
 
 interface UseCloudAuthReturn {
@@ -16,7 +17,7 @@ interface UseCloudAuthReturn {
 
 export function useCloudAuth(): UseCloudAuthReturn {
   const [authState, setAuthState] = useState<CloudAuthState | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(CLOUD_ENABLED);
 
   const loadUser = useCallback(async () => {
     try {
@@ -31,6 +32,11 @@ export function useCloudAuth(): UseCloudAuthReturn {
   }, []);
 
   useEffect(() => {
+    if (!CLOUD_ENABLED) {
+      // The cloud gate keeps this build signed out: there is no session to
+      // load and no cloud events to listen for.
+      return;
+    }
     void loadUser();
 
     const unlistenExpired = listen("cloud-auth-expired", () => {
@@ -53,6 +59,11 @@ export function useCloudAuth(): UseCloudAuthReturn {
 
   const exchangeDeviceCode = useCallback(
     async (code: string): Promise<CloudAuthState> => {
+      if (!CLOUD_ENABLED) {
+        // The sign-in entry points are hidden while the gate is off; this is
+        // the guard for anything that still reaches the hook.
+        throw new Error("Donut Cloud is disabled in this build");
+      }
       const state = await invoke<CloudAuthState>("cloud_exchange_device_code", {
         code,
       });
@@ -63,11 +74,18 @@ export function useCloudAuth(): UseCloudAuthReturn {
   );
 
   const logout = useCallback(async () => {
+    if (!CLOUD_ENABLED) {
+      setAuthState(null);
+      return;
+    }
     await invoke("cloud_logout");
     setAuthState(null);
   }, []);
 
   const refreshProfile = useCallback(async (): Promise<CloudUser> => {
+    if (!CLOUD_ENABLED) {
+      throw new Error("Donut Cloud is disabled in this build");
+    }
     const user = await invoke<CloudUser>("cloud_refresh_profile");
     setAuthState((prev) =>
       prev

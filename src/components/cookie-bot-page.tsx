@@ -53,6 +53,7 @@ import {
   getCookieBotRuns,
 } from "@/lib/cookie-bot";
 import { canUseCookieBot, getEntitlements } from "@/lib/entitlements";
+import { CLOUD_ENABLED } from "@/lib/feature-flags";
 import { PRICING_URL } from "@/lib/plan-labels";
 import { showErrorToast, showSuccessToast } from "@/lib/toast-utils";
 import { cn } from "@/lib/utils";
@@ -397,7 +398,7 @@ export function CookieBotPage({
   return (
     <>
       <Dialog open={isOpen} onOpenChange={onClose} subPage={subPage}>
-        <DialogContent className="flex max-h-[85vh] max-w-[min(80rem,calc(100%-4rem))] flex-col">
+        <DialogContent className="flex max-h-[85vh] max-w-in(80rem,calc(100%-4rem))] flex-col">
           {!subPage && (
             <DialogHeader>
               <DialogTitle>{t("cookieBot.title")}</DialogTitle>
@@ -471,29 +472,31 @@ function LockedState({ onOpenSignIn }: { onOpenSignIn?: () => void }) {
       <p className="max-w-sm text-xs leading-relaxed text-muted-foreground">
         {t("cookieBot.locked.hint")}
       </p>
-      <div className="mt-1 flex flex-wrap justify-center gap-2">
-        <Button
-          size="sm"
-          variant={onOpenSignIn ? "soft" : "default"}
-          data-slot="cookie-bot-see-plans"
-          className="h-8 gap-1.5 rounded-lg text-xs"
-          onClick={() => void openUrl(PRICING_URL)}
-        >
-          {t("account.seePlans")}
-          <LuArrowUpRight className="size-3.5" />
-        </Button>
-        {onOpenSignIn && (
+      {CLOUD_ENABLED && (
+        <div className="mt-1 flex flex-wrap justify-center gap-2">
           <Button
             size="sm"
-            data-slot="cookie-bot-sign-in"
+            variant={onOpenSignIn ? "soft" : "default"}
+            data-slot="cookie-bot-see-plans"
             className="h-8 gap-1.5 rounded-lg text-xs"
-            onClick={onOpenSignIn}
+            onClick={() => void openUrl(PRICING_URL)}
           >
-            <LuCloud className="size-3.5" />
-            {t("account.signIn")}
+            {t("account.seePlans")}
+            <LuArrowUpRight className="size-3.5" />
           </Button>
-        )}
-      </div>
+          {onOpenSignIn && (
+            <Button
+              size="sm"
+              data-slot="cookie-bot-sign-in"
+              className="h-8 gap-1.5 rounded-lg text-xs"
+              onClick={onOpenSignIn}
+            >
+              <LuCloud className="size-3.5" />
+              {t("account.signIn")}
+            </Button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

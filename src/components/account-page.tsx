@@ -53,6 +53,7 @@ import {
   getEntitlements,
   isTeamOwner,
 } from "@/lib/entitlements";
+import { CLOUD_ENABLED } from "@/lib/feature-flags";
 import {
   ACCOUNT_URL,
   PRICING_URL,
@@ -472,7 +473,7 @@ export function AccountPage({
                             {t("account.logout")}
                           </LoadingButton>
                         </>
-                      ) : (
+                      ) : CLOUD_ENABLED ? (
                         <>
                           <Button
                             size="sm"
@@ -492,11 +493,11 @@ export function AccountPage({
                             {t("account.signIn")}
                           </RippleButton>
                         </>
-                      )}
+                      ) : null}
                     </div>
                   </div>
 
-                  {!isLoggedIn && (
+                  {!isLoggedIn && CLOUD_ENABLED && (
                     <ul
                       data-slot="account-benefits"
                       className="grid gap-1.5 text-xs @xl:grid-cols-2"
