@@ -175,8 +175,14 @@ pub fn is_read_only() -> bool {
   READ_ONLY.load(Ordering::Relaxed)
 }
 
-/// The refusal for `command`, when the signed-in role may not run it.
+/// The refusal for `command`, when the signed-in role may not run it, or when
+/// the cloud gate refuses the command outright in a build without cloud.
 pub fn refusal(command: &str) -> Option<String> {
+  // Cloud first: the gate is unconditional, while the team-role check below
+  // depends on who is signed in.
+  if let Some(refused) = crate::cloud_auth::gate::refusal(command) {
+    return Some(refused);
+  }
   if !TEAM_DATA_COMMANDS.contains(&command) || !is_read_only() {
     return None;
   }
