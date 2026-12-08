@@ -87,6 +87,12 @@ static AUTOMATION_RATE_LIMITER: LazyLock<Mutex<AutomationRateLimiter>> =
   LazyLock::new(|| Mutex::new(AutomationRateLimiter::default()));
 
 pub async fn check_automation_rate_limit() -> RateLimitOutcome {
+  // The unlock build automates without a session and without a cap, across
+  // the REST API and MCP alike.
+  if crate::cloud_auth::gate::LOCAL_UNLOCKED {
+    return RateLimitOutcome::Unlimited;
+  }
+
   let Some((identity, requests_per_hour)) = CLOUD_AUTH.automation_rate_limit().await else {
     return RateLimitOutcome::Unlimited;
   };
@@ -98,6 +104,16 @@ pub async fn check_automation_rate_limit() -> RateLimitOutcome {
 }
 
 pub async fn automation_quota() -> Option<AutomationQuota> {
+  // `limit: 0` is the struct's own unlimited marker; the agent header renders
+  // it as Unlimited rather than a countdown.
+  if crate::cloud_auth::gate::LOCAL_UNLOCKED {
+    return Some(AutomationQuota {
+      limit: 0,
+      used: 0,
+      resets_in_secs: None,
+    });
+  }
+
   let (identity, limit) = CLOUD_AUTH.automation_rate_limit().await?;
   let (used, resets_in_secs) = AUTOMATION_RATE_LIMITER
     .lock()
