@@ -540,6 +540,10 @@ pub struct RemoteHoursQuota {
   /// The full roster for an owner or admin; just the caller otherwise.
   #[serde(default)]
   pub members: Vec<RemoteHoursMember>,
+  /// True when this build runs without an hour budget: the meter reads
+  /// Unlimited and nothing may treat the hours below as a cap.
+  #[serde(default)]
+  pub unlimited: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
@@ -1488,6 +1492,25 @@ pub async fn team_usage(period: Option<&str>) -> Result<CookieBotUsage, CookieBo
 /// Being refused a launch must not be the only way to learn a limit exists,
 /// which is what this route has been for as long as nothing called it.
 pub async fn remote_hours_quota() -> Result<RemoteHoursQuota, CookieBotError> {
+  // The unlock build has no hour budget: report Unlimited locally instead of
+  // asking the server for a number it would cap the meter by.
+  if crate::cloud_auth::gate::LOCAL_UNLOCKED {
+    return Ok(RemoteHoursQuota {
+      granted_hours: 0.0,
+      remaining_hours: 0.0,
+      used_hours: 0.0,
+      period_start: None,
+      period_end: None,
+      scope: None,
+      team_id: None,
+      seats: 0,
+      per_seat_hours: 0.0,
+      breakdown: None,
+      members: Vec::new(),
+      unlimited: true,
+    });
+  }
+
   request(
     reqwest::Method::GET,
     format!(
