@@ -338,6 +338,8 @@ export interface RemoteHoursQuota {
   granted_hours: number;
   remaining_hours: number;
   used_hours: number;
+  /** The unlock build reports no hour budget; the meter reads Unlimited. */
+  unlimited?: boolean;
   period_start?: string | null;
   period_end?: string | null;
   /** `user` or `team`. */
