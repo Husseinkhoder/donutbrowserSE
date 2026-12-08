@@ -61,7 +61,7 @@ pub(crate) fn parse_retry_after(value: &str, now: chrono::DateTime<Utc>) -> Opti
   }
   let at = chrono::DateTime::parse_from_rfc2822(value).ok()?;
   let seconds = u64::try_from((at.with_timezone(&Utc) - now).num_seconds()).unwrap_or(0);
-  Some(Duration::from_secs(seconds).min(MAX_RETRY_AFTER))
+  Some(Duration::from_secs(seconds))
 }
 
 pub(crate) fn retry_after(headers: &reqwest::header::HeaderMap) -> Duration {
@@ -162,6 +162,31 @@ pub struct Entitlements {
   /// it across seats, so the spendable figure comes from the quota route.
   #[serde(rename = "remoteBrowserHours", default)]
   pub remote_browser_hours: i64,
+}
+
+impl Entitlements {
+  /// The capability set of the unlock build, granted with no session: every
+  /// capability that executes on this machine is on and every quota is
+  /// unlimited. The cloud-hosted columns — cloud backup, team collaboration
+  /// and remote control through Donut cloud — stay off with `CLOUD_ENABLED`.
+  pub fn unlocked() -> Entitlements {
+    Entitlements {
+      active: true,
+      browser_automation: true,
+      cross_os_fingerprints: true,
+      cloud_backup: false,
+      team_collaboration: false,
+      cookie_bot: true,
+      remote_interactive: true,
+      remote_control: false,
+      scheduled_automation: true,
+      agent: true,
+      agent_integrations: true,
+      profile_limit: i64::MAX,
+      requests_per_hour: i64::MAX,
+      remote_browser_hours: i64::MAX,
+    }
+  }
 }
 
 /// Local fallback mirror of the backend plan -> capability matrix, used only when
@@ -345,6 +370,13 @@ pub mod gate {
   /// available in this build. `false` keeps the cloud code compiled but off.
   pub const CLOUD_ENABLED: bool = false;
 
+  /// Whether the capabilities that run on this machine are unlocked in this
+  /// build: browser automation, the Cookie Bot, cross-OS fingerprints, the
+  /// agent and scheduled recipes are granted with no session, and the hour
+  /// and request quotas are unlimited (`Entitlements::unlocked`). Only the
+  /// cloud-hosted columns stay off, with `CLOUD_ENABLED`.
+  pub const LOCAL_UNLOCKED: bool = true;
+
   /// The Tauri commands that reach Donut Cloud or exist only for a signed-in
   /// account, refused while the gate is off.
   const CLOUD_COMMANDS: &[&str] = &[
@@ -395,6 +427,12 @@ pub mod gate {
 
     #[test]
     fn the_gate_starts_off() {
+      assert!(!CLOUD_ENABLED);
+    }
+
+    #[test]
+    fn local_unlocked_leaves_cloud_off() {
+      assert!(LOCAL_UNLOCKED);
       assert!(!CLOUD_ENABLED);
     }
 
@@ -1495,9 +1533,19 @@ impl CloudAuthManager {
   }
 
   /// Resolve this session's entitlements (server-sent or locally derived).
+  ///
+  /// With no session — the gate build's permanent state, since the stored
+  /// session is never loaded — every local capability reads as granted and
+  /// every quota as unlimited (`Entitlements::unlocked`). The cloud-hosted
+  /// columns stay off with the rest of Donut cloud.
   pub async fn entitlements(&self) -> Option<Entitlements> {
     let state = self.state.lock().await;
-    state.as_ref().map(|auth| auth.user.entitlements())
+    Some(
+      state
+        .as_ref()
+        .map(|auth| auth.user.entitlements())
+        .unwrap_or_else(Entitlements::unlocked),
+    )
   }
 
   /// Account is in a paid/active state. Used for the "any active plan" gates
@@ -1516,8 +1564,17 @@ impl CloudAuthManager {
   /// Reads the entitlement directly rather than going through
   /// `can_use_browser_automation`, whose e2e override would send the browser
   /// suite off to the live API for a token it already has as a test value.
+  ///
+  /// Deliberately reads the session's own entitlements and NOT the unlocked
+  /// override: minting the engine token is a cloud API call, and the gate
+  /// build has no session to mint with. Staying `false` here keeps the app
+  /// token-less, with no cloud requests and no launch-time wait.
   pub async fn is_entitled_to_wayfern_token(&self) -> bool {
-    self.entitlements().await.is_some_and(|e| e.active)
+    let state = self.state.lock().await;
+    state
+      .as_ref()
+      .map(|auth| auth.user.entitlements().active)
+      .unwrap_or(false)
   }
 
   /// Non-async version that uses try_lock, defaults to false if lock can't be acquired.
@@ -1540,6 +1597,9 @@ impl CloudAuthManager {
   /// their plan is sold on, and answered 402 while their scheduled runs kept
   /// working server-side.
   pub async fn can_use_cookie_bot(&self) -> bool {
+    if gate::LOCAL_UNLOCKED {
+      return true;
+    }
     self
       .entitlements()
       .await
@@ -1548,6 +1608,10 @@ impl CloudAuthManager {
   }
 
   pub async fn can_use_browser_automation(&self) -> bool {
+    if gate::LOCAL_UNLOCKED {
+      return true;
+    }
+
     #[cfg(feature = "e2e")]
     if crate::e2e_automation_enabled()
       && std::env::var_os("WAYFERN_TEST_TOKEN").is_some_and(|token| !token.is_empty())
@@ -1564,6 +1628,10 @@ impl CloudAuthManager {
 
   /// Edit fingerprints / use a non-native OS fingerprint.
   pub async fn can_use_cross_os_fingerprints(&self) -> bool {
+    if gate::LOCAL_UNLOCKED {
+      return true;
+    }
+
     #[cfg(feature = "e2e")]
     if crate::e2e_automation_enabled()
       && std::env::var_os("WAYFERN_TEST_TOKEN").is_some_and(|token| !token.is_empty())
@@ -1602,6 +1670,12 @@ impl CloudAuthManager {
   /// limiter. No active automation entitlement means no limiter entry; the
   /// capability gates still reject paid operations independently.
   pub async fn automation_rate_limit(&self) -> Option<(String, u64)> {
+    // The unlock build automates without a session: no limiter entry is the
+    // unlimited case in `automation_rate_limiter`, never a refusal.
+    if gate::LOCAL_UNLOCKED {
+      return None;
+    }
+
     #[cfg(feature = "e2e")]
     if crate::e2e_automation_enabled() {
       if let Ok(limit) = std::env::var("DONUT_E2E_REQUESTS_PER_HOUR") {
