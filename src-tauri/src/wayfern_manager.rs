@@ -3399,7 +3399,13 @@ impl WayfernManager {
       TOKEN_AT_LAUNCH.succeeded();
     }
 
+    // The refusal only guards a signed-in account whose token fetch failed:
+    // there the engine would drop the identity edits and the person deserves
+    // the error. The unlock build has no session and can never mint a token,
+    // so refusing here would block every launch with identity edits; the
+    // engine's own answer governs instead.
     if wayfern_token.is_none()
+      && crate::cloud_auth::CLOUD_AUTH.is_logged_in().await
       && !Self::stored_object(config.identity_overrides.as_deref()).is_empty()
       && crate::cloud_auth::CLOUD_AUTH
         .can_use_cross_os_fingerprints()
@@ -3656,9 +3662,13 @@ impl WayfernManager {
         launch_result.as_ref(),
       ) {
         Ok(confirmation) => {
+          // Session-gated like the pre-launch refusal above: the unlock
+          // build never holds a token, so a dropped plan check must not kill
+          // a browser that launched fine.
           if launch_result
             .as_ref()
             .is_some_and(overrides_dropped_for_plan_check)
+            && crate::cloud_auth::CLOUD_AUTH.is_logged_in().await
             && crate::cloud_auth::CLOUD_AUTH
               .can_use_cross_os_fingerprints()
               .await
