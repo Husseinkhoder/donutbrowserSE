@@ -438,7 +438,10 @@ export function profileRollup(
 export function quotaLeft(
   quota: AutomationQuota | null,
 ): { left: number; limit: number } | null {
-  if (!quota || quota.limit <= 0) return null;
+  if (!quota) return null;
+  // `limit` 0 is the backend's unlimited marker: pass it through so the
+  // header says Unlimited instead of hiding the quota line.
+  if (quota.limit <= 0) return { left: 0, limit: 0 };
   return { left: Math.max(0, quota.limit - quota.used), limit: quota.limit };
 }
 

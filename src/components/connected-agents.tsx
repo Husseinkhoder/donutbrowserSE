@@ -363,15 +363,17 @@ export function ConnectedAgentsNav({
               data-testid="agent-quota"
               className={cn(
                 "px-2.5 pb-1 text-xs tabular-nums",
-                quota.left === 0
+                quota.limit > 0 && quota.left === 0
                   ? "text-warning-text"
                   : "text-muted-foreground",
               )}
             >
-              {t("agent.header.quota", {
-                left: quota.left,
-                limit: quota.limit,
-              })}
+              {quota.limit === 0
+                ? t("agent.header.unlimited", { defaultValue: "Unlimited" })
+                : t("agent.header.quota", {
+                    left: quota.left,
+                    limit: quota.limit,
+                  })}
             </span>
           )}
           <PauseControl agentConsole={agentConsole} />
