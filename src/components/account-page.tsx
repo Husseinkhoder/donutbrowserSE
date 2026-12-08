@@ -594,12 +594,16 @@ export function AccountPage({
                       data-slot="account-remote-hours"
                       className="mt-2 text-lg leading-none font-semibold tabular-nums"
                     >
-                      {quota
-                        ? t("account.hoursLeftOf", {
-                            left: formatHours(quota.remaining_hours),
-                            total: formatHours(quota.granted_hours),
+                      {quota?.unlimited
+                        ? t("cookieBot.hours.unlimited", {
+                            defaultValue: "Unlimited",
                           })
-                        : "—"}
+                        : quota
+                          ? t("account.hoursLeftOf", {
+                              left: formatHours(quota.remaining_hours),
+                              total: formatHours(quota.granted_hours),
+                            })
+                          : "—"}
                     </p>
                     <RemoteHoursMeter
                       quota={quota}
