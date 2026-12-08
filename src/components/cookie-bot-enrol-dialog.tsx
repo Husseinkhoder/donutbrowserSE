@@ -562,7 +562,11 @@ export function CookieBotEnrolDialog({
     ? dayRows.reduce((sum, slot) => sum + nightsPerWeek(slot.daysMask), 0)
     : weeklyRuns(wireSlots);
   const weeklyHours = (runsPerWeek * maxMinutes) / 60;
-  const remainingHours = quota?.remaining_hours ?? null;
+  // Unlimited quota never budgets an enrolment: no over-budget warning, and
+  // the estimate drops its "left" half.
+  const remainingHours = quota?.unlimited
+    ? null
+    : (quota?.remaining_hours ?? null);
   const overBudget =
     remainingHours !== null && weeklyHours > remainingHours && !isEdit;
 
