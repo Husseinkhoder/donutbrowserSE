@@ -193,7 +193,7 @@ export function formatElapsed(seconds: number): string {
 export function formatDuration(t: TFunction, seconds: number): string {
   const total = Math.max(0, Math.floor(seconds));
   const h = Math.floor(total / 3600);
-  const m = Math.floor((total % 3600) / 60);
+  const m = Math.floor(total % 3600 / 60);
   const s = total % 60;
   if (h > 0) return t("cookieBot.duration.hm", { hours: h, minutes: m });
   if (m > 0) {
@@ -1035,6 +1035,28 @@ export function RemoteHoursMeter({
   const remaining = quota?.remaining_hours ?? 0;
   const ratio = granted > 0 ? Math.min(1, Math.max(0, used / granted)) : 0;
   const resets = formatDate(quota?.period_end);
+
+  // The unlock build has no hour budget: the meter reads Unlimited instead of
+  // numbers the backend never enforces.
+  if (quota?.unlimited) {
+    if (variant === "inline") return null;
+    return (
+      <div
+        data-slot="remote-hours-meter"
+        className={cn(
+          "flex w-44 flex-col gap-1.5",
+          variant === "full" && "w-full",
+          className,
+        )}
+      >
+        <div className="flex items-baseline justify-between gap-3 text-xs">
+          <span className="font-medium text-foreground">
+            {t("cookieBot.hours.unlimited", { defaultValue: "Unlimited" })}
+          </span>
+        </div>
+      </div>
+    );
+  }
 
   const bar = (
     <div
