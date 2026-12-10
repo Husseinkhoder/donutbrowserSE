@@ -120,6 +120,24 @@ pub async fn start_pipeline(app_handle: tauri::AppHandle) {
   let _building = PIPELINE_LOCK.lock().await;
 
   stop_pipeline();
+
+  // A gate build has no Donut cloud to sync with. The pipeline still starts
+  // when a self-hosted donut-sync server is configured — that path shares
+  // nothing with the cloud — but starting a scheduler whose engine cannot
+  // resolve only meant a timer that logged a dead sync every tick.
+  if !crate::cloud_auth::gate::CLOUD_ENABLED {
+    let self_hosted = crate::settings_manager::SettingsManager::instance()
+      .load_settings()
+      .ok()
+      .and_then(|settings| settings.sync_server_url)
+      .is_some_and(|url| !url.trim().is_empty());
+    if !self_hosted {
+      log::debug!("Sync pipeline not started: cloud disabled, no self-hosted sync server");
+      crate::remote_handoff::resume_pending_pulls(&app_handle);
+      return;
+    }
+  }
+
   crate::remote_handoff::resume_pending_pulls(&app_handle);
 
   let mut subscription_manager = SubscriptionManager::new();

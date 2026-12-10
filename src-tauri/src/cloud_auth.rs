@@ -389,18 +389,23 @@ pub mod gate {
     "cloud_get_countries",
     "create_cloud_location_proxy",
     "observe_cloud_plan",
-    // Team seats
-    "get_team_locks",
-    "get_team_lock_status",
+    // Team seats. `get_team_locks` and `get_team_lock_status` are NOT here:
+    // they read the local lock manager, which is the honest state either way
+    // (a gate build simply has no server locks to show), and refusing them
+    // only logged noise on every window focus.
     "list_team_activity",
     "export_team_activity_csv",
     "list_team_members",
     "set_team_member_access",
-    // Remote control through Donut cloud
+    // Remote control through Donut cloud. `get_mcp_remote_credential` is NOT
+    // here: it reads whether a key is stored in local settings, which is
+    // local state regardless of the cloud. `start_remote_session_events` is
+    // NOT here either: the stream itself refuses to start without a session,
+    // so subscribing is a silent no-op rather than a refused command the UI
+    // hits on every focus.
     "start_mcp_remote_bridge",
     "stop_mcp_remote_bridge",
     "get_remote_control_entitlement",
-    "get_mcp_remote_credential",
     "rotate_mcp_remote_credential",
     "forget_mcp_remote_credential",
     // Sessions on cloud VMs
@@ -408,7 +413,6 @@ pub mod gate {
     "list_remote_sessions",
     "get_remote_session",
     "stop_remote_session",
-    "start_remote_session_events",
     "take_over_profile_lease",
   ];
 
@@ -1919,6 +1923,13 @@ impl CloudAuthManager {
   /// state here — it clears any stale token and reports success, because there
   /// is nothing to fetch and nothing wrong.
   pub async fn request_wayfern_token(&self) -> Result<(), String> {
+    // A gate build has no cloud API to mint from, ever. Quietly reporting
+    // success keeps every caller's own log line honest: they log a refusal
+    // only when a refusal happened, not because the build has no cloud.
+    if !gate::CLOUD_ENABLED {
+      self.clear_wayfern_token().await;
+      return Ok(());
+    }
     if !self.is_entitled_to_wayfern_token().await {
       // Ok(()) here means callers log nothing, so a session that declined to
       // mint left no trace at all and looked identical to one that succeeded.

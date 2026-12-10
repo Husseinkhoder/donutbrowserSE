@@ -1064,6 +1064,13 @@ static STREAM_DROP: crate::log_streak::Streak =
 
 /// Start or wake the one subscriber that receives session transitions.
 pub fn start_session_events(app: AppHandle) {
+  // A gate build has no session stream to subscribe to: the socket would be
+  // refused on every reconnect attempt. Nothing starts, and the startup hand
+  // check ends immediately instead of waiting for a connect that cannot come.
+  if !crate::cloud_auth::gate::CLOUD_ENABLED {
+    crate::remote_handoff::finish_startup_check();
+    return;
+  }
   crate::remote_handoff::resume_pending_pulls(&app);
   if STREAM_RUNNING.swap(true, Ordering::SeqCst) {
     STREAM_WAKE.notify_one();

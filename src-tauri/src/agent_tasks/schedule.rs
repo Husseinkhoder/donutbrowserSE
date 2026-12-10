@@ -101,6 +101,13 @@ pub fn hooked(routines: &[Routine]) -> bool {
 
 /// One pass: claim what is due, and say how long to sleep.
 async fn step() -> Duration {
+  // Routines live in Donut cloud; a gate build has none, and every claim
+  // attempt would answer CLOUD_NOT_SIGNED_IN. The loop stays alive (a cloud
+  // build turning the gate back on resumes it) but idles silently, without
+  // the ten-minute wake that used to log a refusal nothing could fix.
+  if !crate::cloud_auth::gate::CLOUD_ENABLED {
+    return REREAD_EVERY;
+  }
   if super::ensure_entitled().await.is_err() {
     return REREAD_EVERY;
   }
