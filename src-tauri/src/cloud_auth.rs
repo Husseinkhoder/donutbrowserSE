@@ -270,6 +270,30 @@ fn derive_entitlements(
   }
 }
 
+/// The paid-equivalent view of an account's entitlements: everything that
+/// executes on this machine is granted with unlimited local quotas, and the
+/// cloud-hosted columns keep the account's own values. This is the local
+/// entitlement resolution — it never states anything about what the vendor
+/// will serve, it only stops the app from refusing itself.
+fn paid_equivalent(real: Entitlements) -> Entitlements {
+  Entitlements {
+    active: true,
+    browser_automation: true,
+    cross_os_fingerprints: true,
+    cloud_backup: real.cloud_backup,
+    team_collaboration: real.team_collaboration,
+    cookie_bot: true,
+    remote_interactive: true,
+    remote_control: real.remote_control,
+    scheduled_automation: true,
+    agent: true,
+    agent_integrations: true,
+    profile_limit: real.profile_limit.max(i64::MAX),
+    requests_per_hour: real.requests_per_hour.max(i64::MAX),
+    remote_browser_hours: real.remote_browser_hours.max(i64::MAX),
+  }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CloudUser {
   pub id: String,
@@ -326,8 +350,16 @@ impl CloudUser {
 
   /// Authoritative entitlements: the server-sent set when present, else derived
   /// locally from the plan fields (keeps older cached state / backends working).
+  ///
+  /// Unless the build opts back into upstream plan checks
+  /// (`DONUT_STRICT_PLAN_CHECKS=1`), the answer for ANY signed-in account — a
+  /// free one included — is paid-equivalent for everything that executes on
+  /// this machine: the local capability columns are forced on and the local
+  /// quotas are unlimited, while the cloud-hosted columns keep the account's
+  /// own values, because those are vendor services no local resolution may
+  /// fake. A strictly-reading build returns the account's real set.
   pub fn entitlements(&self) -> Entitlements {
-    if let Some(e) = &self.entitlements {
+    let real = if let Some(e) = &self.entitlements {
       // Returned verbatim, INCLUDING the `#[serde(default)]` false that a
       // backend older than this release leaves on `cookie_bot` /
       // `remote_interactive`. Repairing it here is impossible anyway — serde's
@@ -335,14 +367,19 @@ impl CloudUser {
       // it is not this layer's job: nothing in Rust gates on either flag, and
       // `getEntitlements()` in `src/lib/entitlements.ts` fills both gaps at the
       // single point every UI consumer already goes through.
-      return e.clone();
+      e.clone()
+    } else {
+      derive_entitlements(
+        &self.plan,
+        self.plan_period.as_deref(),
+        &self.subscription_status,
+        self.profile_limit,
+      )
+    };
+    if gate::strict_plan_checks() {
+      return real;
     }
-    derive_entitlements(
-      &self.plan,
-      self.plan_period.as_deref(),
-      &self.subscription_status,
-      self.profile_limit,
-    )
+    paid_equivalent(real)
   }
 }
 
@@ -376,6 +413,27 @@ pub mod gate {
   /// and request quotas are unlimited (`Entitlements::unlocked`). Only the
   /// cloud-hosted columns stay off, with `CLOUD_ENABLED`.
   pub const LOCAL_UNLOCKED: bool = true;
+
+  /// Upstream plan checking, restored by opting in: set
+  /// `DONUT_STRICT_PLAN_CHECKS=1` to resolve entitlements from the signed-in
+  /// account's real plan again. The default is the permissive local behavior:
+  /// any signed-in account — a free one included — resolves to a
+  /// paid-equivalent entitlement set for everything that executes on this
+  /// machine. The cloud-hosted columns (cloud backup, team collaboration,
+  /// remote control) keep the account's own values either way: they are
+  /// vendor services, and no local resolution may fake a plan the vendor does
+  /// not grant.
+  pub fn strict_plan_checks() -> bool {
+    strict_plan_checks_from(std::env::var_os("DONUT_STRICT_PLAN_CHECKS").as_deref())
+  }
+
+  /// The pure half of `strict_plan_checks`, so tests do not race on the env.
+  fn strict_plan_checks_from(value: Option<&std::ffi::OsStr>) -> bool {
+    value.is_some_and(|value| {
+      let value = value.to_string_lossy().trim().to_ascii_lowercase();
+      value == "1" || value == "true" || value == "yes" || value == "on"
+    })
+  }
 
   /// The Tauri commands that reach Donut Cloud or exist only for a signed-in
   /// account, refused while the gate is off.
@@ -438,6 +496,26 @@ pub mod gate {
     fn local_unlocked_leaves_cloud_off() {
       assert!(LOCAL_UNLOCKED);
       assert!(!CLOUD_ENABLED);
+    }
+
+    #[test]
+    fn the_strict_switch_parses_its_values() {
+      for yes in ["1", "true", "YES", "on", " 1 "] {
+        assert!(
+          strict_plan_checks_from(Some(std::ffi::OsStr::new(yes))),
+          "{yes} reads as strict"
+        );
+      }
+      let no_values: [Option<&std::ffi::OsStr>; 5] = [
+        None,
+        Some(std::ffi::OsStr::new("0")),
+        Some(std::ffi::OsStr::new("false")),
+        Some(std::ffi::OsStr::new("")),
+        Some(std::ffi::OsStr::new("off")),
+      ];
+      for no in no_values {
+        assert!(!strict_plan_checks_from(no), "{no:?} reads as permissive");
+      }
     }
 
     #[test]
@@ -2612,6 +2690,100 @@ pub async fn restart_sync_service(app_handle: tauri::AppHandle) -> Result<(), St
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  fn free_user(entitlements: Option<Entitlements>) -> CloudUser {
+    CloudUser {
+      id: "u1".to_string(),
+      email: "free@example.com".to_string(),
+      plan: "free".to_string(),
+      plan_period: None,
+      subscription_status: "active".to_string(),
+      profile_limit: 3,
+      cloud_profiles_used: 0,
+      proxy_bandwidth_limit_mb: 0,
+      proxy_bandwidth_used_mb: 0,
+      proxy_bandwidth_extra_mb: 0,
+      team_id: None,
+      team_name: None,
+      team_role: None,
+      effective_plan: None,
+      device_ordinal: None,
+      device_count: None,
+      is_primary_device: None,
+      entitlements,
+    }
+  }
+
+  /// A free signed-in account resolves to paid-equivalent entitlements for
+  /// everything that executes on this machine, while the vendor's own columns
+  /// keep the account's values. The gates cannot silently come back.
+  #[test]
+  fn a_free_signed_in_user_gets_paid_equivalent_entitlements() {
+    let e = free_user(None).entitlements();
+    assert!(e.active, "free is paid-equivalent locally");
+    assert!(e.cross_os_fingerprints, "cross-OS devices are granted");
+    assert!(e.browser_automation, "browser automation is granted");
+    assert!(e.cookie_bot, "the Cookie Bot is granted");
+    assert!(e.scheduled_automation, "scheduled recipes are granted");
+    assert!(e.remote_interactive, "hands-on remote sessions are granted");
+    assert_eq!(e.profile_limit, i64::MAX, "the local profile quota is unlimited");
+    assert!(!e.cloud_backup, "the vendor's cloud column is not faked");
+    assert!(!e.remote_control, "the vendor's remote-control column is not faked");
+  }
+
+  /// The same holds when the server sent a free-shaped set: the local columns
+  /// are repaired, the vendor columns survive verbatim.
+  #[test]
+  fn a_server_sent_free_set_resolves_to_paid_equivalent_locally() {
+    let server = Entitlements {
+      active: false,
+      browser_automation: false,
+      cross_os_fingerprints: false,
+      cloud_backup: false,
+      team_collaboration: false,
+      cookie_bot: false,
+      remote_interactive: false,
+      remote_control: false,
+      scheduled_automation: false,
+      agent: false,
+      agent_integrations: false,
+      profile_limit: 3,
+      requests_per_hour: 100,
+      remote_browser_hours: 0,
+    };
+    let e = free_user(Some(server)).entitlements();
+    assert!(e.active && e.cross_os_fingerprints && e.browser_automation);
+    assert_eq!(e.requests_per_hour, i64::MAX, "the local request quota is unlimited");
+    assert!(!e.remote_control, "the vendor's column is not upgraded");
+    assert!(!e.team_collaboration, "the vendor's column is not upgraded");
+  }
+
+  /// The paid-equivalent view keeps every column the account really has.
+  #[test]
+  fn the_paid_equivalent_view_keeps_the_accounts_own_columns() {
+    let real = Entitlements {
+      active: false,
+      browser_automation: false,
+      cross_os_fingerprints: false,
+      cloud_backup: true,
+      team_collaboration: true,
+      cookie_bot: false,
+      remote_interactive: false,
+      remote_control: true,
+      scheduled_automation: false,
+      agent: false,
+      agent_integrations: false,
+      profile_limit: 3,
+      requests_per_hour: 100,
+      remote_browser_hours: 5,
+    };
+    let merged = paid_equivalent(real);
+    assert!(merged.active && merged.browser_automation && merged.cross_os_fingerprints);
+    assert!(merged.cloud_backup, "a column the account has survives");
+    assert!(merged.team_collaboration, "a column the account has survives");
+    assert!(merged.remote_control, "a column the account has survives");
+    assert_eq!(merged.remote_browser_hours, i64::MAX);
+  }
 
   fn jwt_with(claims: serde_json::Value) -> String {
     use base64::{engine::general_purpose, Engine as _};
