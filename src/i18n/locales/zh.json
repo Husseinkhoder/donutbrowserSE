@@ -2732,6 +2732,8 @@
     "wayfernFingerprintGenerationFailed": "无法为此配置文件创建指纹。{{detail}}",
     "wayfernGenerationLimitReached": "已达到临时指纹生成上限。稍后再试。",
     "wayfernCrossOsRequiresPlan": "此配置文件以 {{detail}} 身份运行，而这台电脑使用其他操作系统。要在此处打开，需要 Pro 或 Team 套餐。",
+    "wayfernLaunchRequiresPlan": "此配置文件以 {{detail}} 身份运行，其设备是在这台电脑上本地生成的。浏览器程序仍会拒绝在没有有效 Wayfern 套餐（wayfernToken）的情况下打开其他操作系统的配置文件，因此本次启动已停止。",
+    "localFeatureUnavailable": "此功能无法在这台机器上运行：{{detail}}。",
     "wayfernCrossOsPrimaryDevice": "此配置文件以 {{detail}} 身份运行。其他操作系统的配置文件只能在您的主设备上运行。在其他电脑上退出 Donut Browser 登录，然后重试。",
     "wayfernIdentityRefused": "浏览器无法打开此配置文件，因此已被关闭。{{detail}}",
     "wayfernInstanceLimitReached": "当前套餐下打开的浏览器过多。关闭一个浏览器后重试。",
@@ -3442,7 +3444,8 @@
       "estimate": "每周约 {{hours}} 小时 · 本周期还剩 {{remaining}} 小时",
       "estimateOverBudget": "每周约需 {{hours}} 小时，但只剩 {{remaining}} 小时",
       "estimateOnly": "每周约 {{hours}} 小时",
-      "left": "剩余 {{hours}} 小时"
+      "left": "剩余 {{hours}} 小时",
+      "unlimited": "无限制"
     },
     "enrolled": {
       "columnProfile": "配置文件",
@@ -3945,7 +3948,8 @@
     },
     "header": {
       "quota": "本小时剩余 {{left}} / {{limit}} 次调用",
-      "connect": "连接智能体"
+      "connect": "连接智能体",
+      "unlimited": "无限制"
     },
     "pause": {
       "label": "暂停智能体",

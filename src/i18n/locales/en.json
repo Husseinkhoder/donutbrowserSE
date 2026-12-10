@@ -2732,6 +2732,8 @@
     "wayfernFingerprintGenerationFailed": "Could not create a fingerprint for this profile. {{detail}}",
     "wayfernGenerationLimitReached": "Temporary fingerprint generation limit reached. Try again later.",
     "wayfernCrossOsRequiresPlan": "This profile runs as {{detail}}, and this computer runs another operating system. Opening it here needs a Pro or Team plan.",
+    "wayfernLaunchRequiresPlan": "This profile runs as {{detail}}, and its device was built on this computer. The browser build still refuses to open a profile for another operating system without an active Wayfern plan (a wayfernToken), so the launch was stopped.",
+    "localFeatureUnavailable": "This feature cannot run on this machine: {{detail}}.",
     "wayfernCrossOsPrimaryDevice": "This profile runs as {{detail}}. Profiles for another operating system run only on your primary device. Sign out of Donut Browser on your other computers, then try again.",
     "wayfernIdentityRefused": "The browser could not open this profile and was closed. {{detail}}",
     "wayfernInstanceLimitReached": "Too many browsers are open for your plan. Close a browser and try again.",
@@ -3442,7 +3444,8 @@
       "estimate": "About {{hours}} h per week · {{remaining}} h left this cycle",
       "estimateOverBudget": "Needs about {{hours}} h per week, only {{remaining}} h left",
       "estimateOnly": "About {{hours}} h per week",
-      "left": "{{hours}} h left"
+      "left": "{{hours}} h left",
+      "unlimited": "Unlimited"
     },
     "enrolled": {
       "columnProfile": "Profile",
@@ -3945,7 +3948,8 @@
     },
     "header": {
       "quota": "{{left}} of {{limit}} calls left this hour",
-      "connect": "Connect an agent"
+      "connect": "Connect an agent",
+      "unlimited": "Unlimited"
     },
     "pause": {
       "label": "Pause agents",

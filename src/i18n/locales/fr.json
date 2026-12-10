@@ -2751,6 +2751,8 @@
     "wayfernFingerprintGenerationFailed": "Impossible de créer une empreinte pour ce profil. {{detail}}",
     "wayfernGenerationLimitReached": "Limite temporaire de génération d'empreintes atteinte. Réessayez plus tard.",
     "wayfernCrossOsRequiresPlan": "Ce profil s'exécute en tant que {{detail}}, et cet ordinateur utilise un autre système d'exploitation. Pour l'ouvrir ici, il faut une formule Pro ou Team.",
+    "wayfernLaunchRequiresPlan": "Ce profil s'exécute en tant que {{detail}} et son appareil a été créé sur cet ordinateur. La version du navigateur refuse toujours d'ouvrir un profil pour un autre système d'exploitation sans une formule Wayfern active (un wayfernToken). Le lancement a donc été arrêté.",
+    "localFeatureUnavailable": "Cette fonctionnalité ne peut pas s'exécuter sur cette machine : {{detail}}.",
     "wayfernCrossOsPrimaryDevice": "Ce profil s'exécute en tant que {{detail}}. Les profils d'un autre système d'exploitation ne fonctionnent que sur votre appareil principal. Déconnectez-vous de Donut Browser sur vos autres ordinateurs, puis réessayez.",
     "wayfernIdentityRefused": "Le navigateur n'a pas pu ouvrir ce profil et a été fermé. {{detail}}",
     "wayfernInstanceLimitReached": "Trop de navigateurs sont ouverts pour votre forfait. Fermez un navigateur et réessayez.",
@@ -3463,7 +3465,8 @@
       "estimate": "Environ {{hours}} h par semaine · {{remaining}} h restantes sur ce cycle",
       "estimateOverBudget": "Demande environ {{hours}} h par semaine : il ne reste que {{remaining}} h",
       "estimateOnly": "Environ {{hours}} h par semaine",
-      "left": "{{hours}} h restantes"
+      "left": "{{hours}} h restantes",
+      "unlimited": "Illimité"
     },
     "enrolled": {
       "columnProfile": "Profil",
@@ -3993,7 +3996,8 @@
     },
     "header": {
       "quota": "Il reste {{left}} appels sur {{limit}} pour cette heure",
-      "connect": "Connecter un agent"
+      "connect": "Connecter un agent",
+      "unlimited": "Illimité"
     },
     "pause": {
       "label": "Mettre les agents en pause",

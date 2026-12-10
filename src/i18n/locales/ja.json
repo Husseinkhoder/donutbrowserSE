@@ -2732,6 +2732,8 @@
     "wayfernFingerprintGenerationFailed": "このプロファイルのフィンガープリントを作成できませんでした。{{detail}}",
     "wayfernGenerationLimitReached": "一時的なフィンガープリント生成上限に達しました。しばらくしてから再度お試しください。",
     "wayfernCrossOsRequiresPlan": "このプロファイルは {{detail}} として動作し、このコンピューターでは別のオペレーティングシステムが動作しています。ここで開くには Pro または Team プランが必要です。",
+    "wayfernLaunchRequiresPlan": "このプロファイルは {{detail}} として動作し、そのデバイスはこのコンピューター上で作成されました。ブラウザービルドは依然として、有効な Wayfern プラン（wayfernToken）がない別の OS 用プロファイルの起動を拒否するため、起動を中止しました。",
+    "localFeatureUnavailable": "この機能はこのマシンでは実行できません: {{detail}}。",
     "wayfernCrossOsPrimaryDevice": "このプロファイルは {{detail}} として動作します。別のオペレーティングシステムのプロファイルは、プライマリデバイスでのみ実行できます。ほかのコンピューターで Donut Browser からサインアウトしてから、もう一度お試しください。",
     "wayfernIdentityRefused": "ブラウザーがこのプロファイルを開けなかったため、終了しました。{{detail}}",
     "wayfernInstanceLimitReached": "ご利用のプランでは、開いているブラウザーが多すぎます。ブラウザーを1つ閉じてからもう一度お試しください。",
@@ -3442,7 +3444,8 @@
       "estimate": "週あたり約 {{hours}} 時間 · 今サイクルの残り {{remaining}} 時間",
       "estimateOverBudget": "週あたり約 {{hours}} 時間が必要ですが、残りは {{remaining}} 時間のみです",
       "estimateOnly": "週あたり約 {{hours}} 時間",
-      "left": "残り {{hours}} 時間"
+      "left": "残り {{hours}} 時間",
+      "unlimited": "無制限"
     },
     "enrolled": {
       "columnProfile": "プロファイル",
@@ -3945,7 +3948,8 @@
     },
     "header": {
       "quota": "この 1 時間の残り呼び出し: {{left}} / {{limit}}",
-      "connect": "エージェントを接続"
+      "connect": "エージェントを接続",
+      "unlimited": "無制限"
     },
     "pause": {
       "label": "エージェントを一時停止",

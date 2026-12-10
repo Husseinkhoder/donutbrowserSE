@@ -2751,6 +2751,8 @@
     "wayfernFingerprintGenerationFailed": "Não foi possível criar uma impressão digital para este perfil. {{detail}}",
     "wayfernGenerationLimitReached": "Limite temporário de geração de impressões digitais atingido. Tente novamente mais tarde.",
     "wayfernCrossOsRequiresPlan": "Este perfil é executado como {{detail}} e este computador usa outro sistema operativo. Para o abrir aqui, é necessário um plano Pro ou Team.",
+    "wayfernLaunchRequiresPlan": "Este perfil é executado como {{detail}} e o seu dispositivo foi criado neste computador. A compilação do navegador continua a recusar abrir um perfil de outro sistema operativo sem um plano Wayfern ativo (um wayfernToken), pelo que o arranque foi interrompido.",
+    "localFeatureUnavailable": "Esta funcionalidade não pode ser executada nesta máquina: {{detail}}.",
     "wayfernCrossOsPrimaryDevice": "Este perfil é executado como {{detail}}. Os perfis de outro sistema operativo só funcionam no seu dispositivo principal. Saia do Donut Browser nos seus outros computadores e tente novamente.",
     "wayfernIdentityRefused": "O navegador não conseguiu abrir este perfil e foi fechado. {{detail}}",
     "wayfernInstanceLimitReached": "Há navegadores abertos demais para o seu plano. Feche um navegador e tente novamente.",
@@ -3463,7 +3465,8 @@
       "estimate": "Cerca de {{hours}} h por semana · restam {{remaining}} h neste ciclo",
       "estimateOverBudget": "Precisa de cerca de {{hours}} h por semana: restam apenas {{remaining}} h",
       "estimateOnly": "Cerca de {{hours}} h por semana",
-      "left": "Restam {{hours}} h"
+      "left": "Restam {{hours}} h",
+      "unlimited": "Ilimitado"
     },
     "enrolled": {
       "columnProfile": "Perfil",
@@ -3993,7 +3996,8 @@
     },
     "header": {
       "quota": "Restam {{left}} de {{limit}} chamadas nesta hora",
-      "connect": "Ligar um agente"
+      "connect": "Ligar um agente",
+      "unlimited": "Ilimitado"
     },
     "pause": {
       "label": "Pausar agentes",

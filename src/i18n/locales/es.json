@@ -2751,6 +2751,8 @@
     "wayfernFingerprintGenerationFailed": "No se pudo crear una huella digital para este perfil. {{detail}}",
     "wayfernGenerationLimitReached": "Se alcanzó el límite temporal de generación de huellas digitales. Inténtalo de nuevo más tarde.",
     "wayfernCrossOsRequiresPlan": "Este perfil se ejecuta como {{detail}} y este equipo usa otro sistema operativo. Para abrirlo aquí se necesita un plan Pro o Team.",
+    "wayfernLaunchRequiresPlan": "Este perfil se ejecuta como {{detail}} y su dispositivo se creó en este equipo. La compilación del navegador sigue rechazando abrir un perfil de otro sistema operativo sin un plan de Wayfern activo (un wayfernToken), por lo que el inicio se detuvo.",
+    "localFeatureUnavailable": "Esta función no puede ejecutarse en este equipo: {{detail}}.",
     "wayfernCrossOsPrimaryDevice": "Este perfil se ejecuta como {{detail}}. Los perfiles de otro sistema operativo solo funcionan en tu dispositivo principal. Cierra la sesión de Donut Browser en tus otros equipos y vuelve a intentarlo.",
     "wayfernIdentityRefused": "El navegador no pudo abrir este perfil y se cerró. {{detail}}",
     "wayfernInstanceLimitReached": "Hay demasiados navegadores abiertos para tu plan. Cierra un navegador e inténtalo de nuevo.",
@@ -3463,7 +3465,8 @@
       "estimate": "Unas {{hours}} h por semana · quedan {{remaining}} h en este ciclo",
       "estimateOverBudget": "Necesita unas {{hours}} h por semana: solo quedan {{remaining}} h",
       "estimateOnly": "Unas {{hours}} h por semana",
-      "left": "Quedan {{hours}} h"
+      "left": "Quedan {{hours}} h",
+      "unlimited": "Ilimitado"
     },
     "enrolled": {
       "columnProfile": "Perfil",
@@ -3993,7 +3996,8 @@
     },
     "header": {
       "quota": "Quedan {{left}} de {{limit}} llamadas esta hora",
-      "connect": "Conectar un agente"
+      "connect": "Conectar un agente",
+      "unlimited": "Ilimitado"
     },
     "pause": {
       "label": "Pausar agentes",

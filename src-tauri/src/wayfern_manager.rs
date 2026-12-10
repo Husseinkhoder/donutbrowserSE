@@ -942,7 +942,7 @@ fn early_exit_error(
     Some("instanceLimit") => crate::backend_error("WAYFERN_INSTANCE_LIMIT_REACHED"),
     Some("installIncomplete") => crate::backend_error("WAYFERN_REINSTALLING"),
     Some("planRequired") => crate::backend_error_with_detail(
-      "WAYFERN_CROSS_OS_REQUIRES_PLAN",
+      "WAYFERN_LAUNCH_REQUIRES_PLAN",
       exited
         .and_then(|result| result.operating_system.as_deref())
         .unwrap_or("another operating system"),
@@ -974,8 +974,12 @@ fn reinstall(app_handle: &AppHandle, version: &str) {
 /// The error for a launch the browser refused, from the result's reason code.
 fn launch_refusal_error(result: &crate::wayfern_identity_storage::LaunchResult) -> String {
   match result.reason.as_deref() {
+    // Launch stage, not generation: the profile's device is already settled
+    // (for a locally synthesized one, donut built it), and the browser build
+    // refuses to open on it without a vendor token. Its own code names the
+    // missing dependency precisely instead of a generic paid-plan popup.
     Some("planRequired") => crate::backend_error_with_detail(
-      "WAYFERN_CROSS_OS_REQUIRES_PLAN",
+      "WAYFERN_LAUNCH_REQUIRES_PLAN",
       result
         .operating_system
         .as_deref()
@@ -1967,7 +1971,23 @@ impl WayfernManager {
   }
 
   /// Translate a refused apply into a code the frontend can explain.
+  ///
+  /// A plan refusal at APPLY time is a different situation from one at
+  /// generation time: the device document already exists on the profile (for
+  /// a locally synthesized one, donut built it), and it is the browser build
+  /// that refuses to open the window on it without a vendor token. That is a
+  /// launch-stage vendor gate, reported as its own code so the message can
+  /// say exactly which dependency is missing.
   fn apply_failure_error(detail: &str, claimed_os: Option<&str>) -> String {
+    if detail.contains("Cross-OS fingerprinting requires")
+      || detail.contains("Cross-OS fingerprinting authorization failed")
+      || detail.contains("a cross-OS claim requires")
+    {
+      return crate::backend_error_with_detail(
+        "WAYFERN_LAUNCH_REQUIRES_PLAN",
+        claimed_os.unwrap_or("another operating system"),
+      );
+    }
     wayfern_failure(detail, "WAYFERN_FINGERPRINT_APPLY_FAILED", claimed_os)
   }
 
@@ -2145,14 +2165,28 @@ impl WayfernManager {
     error: Box<dyn std::error::Error + Send + Sync>,
     result: Option<&crate::wayfern_identity_storage::LaunchResult>,
   ) -> Box<dyn std::error::Error + Send + Sync> {
-    if !error
-      .to_string()
-      .contains("\"WAYFERN_CROSS_OS_REQUIRES_PLAN\"")
-    {
+    // Both stages can carry the refusal: the generation-stage code arrives
+    // from a generate/apply request, the launch-stage one from a launch the
+    // browser build exited or refused.
+    let is_cross_os = error.to_string().contains("\"WAYFERN_CROSS_OS_REQUIRES_PLAN\"")
+      || error
+        .to_string()
+        .contains("\"WAYFERN_LAUNCH_REQUIRES_PLAN\"");
+    if !is_cross_os {
       return error;
     }
     match result.and_then(|result| result.operating_system.as_deref()) {
-      Some(os) => crate::backend_error_with_detail("WAYFERN_CROSS_OS_REQUIRES_PLAN", os).into(),
+      Some(os) => {
+        let code = if error
+          .to_string()
+          .contains("\"WAYFERN_LAUNCH_REQUIRES_PLAN\"")
+        {
+          "WAYFERN_LAUNCH_REQUIRES_PLAN"
+        } else {
+          "WAYFERN_CROSS_OS_REQUIRES_PLAN"
+        };
+        crate::backend_error_with_detail(code, os).into()
+      }
       None => error,
     }
   }
@@ -6109,7 +6143,7 @@ mod tests {
   #[test]
   fn a_launch_refusal_maps_its_reason_code() {
     for (reason, expected) in [
-      (Some("planRequired"), "WAYFERN_CROSS_OS_REQUIRES_PLAN"),
+      (Some("planRequired"), "WAYFERN_LAUNCH_REQUIRES_PLAN"),
       (Some("planUnavailable"), "WAYFERN_PLAN_CHECK_UNAVAILABLE"),
       (Some("busy"), "WAYFERN_BROWSER_BUSY"),
       (Some("notDerived"), "WAYFERN_BROWSER_BUSY"),
@@ -6590,7 +6624,7 @@ mod tests {
       Some(&launch_result("exited", Some("planRequired"))),
       &status,
     );
-    assert_eq!(code_of(&plan), "WAYFERN_CROSS_OS_REQUIRES_PLAN");
+    assert_eq!(code_of(&plan), "WAYFERN_LAUNCH_REQUIRES_PLAN");
     assert!(plan.contains("windows"), "{plan}");
 
     let incomplete = launch_result("exited", Some("installIncomplete"));

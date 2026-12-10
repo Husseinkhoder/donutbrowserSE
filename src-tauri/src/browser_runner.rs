@@ -141,7 +141,7 @@ fn log_err(err: &str, profile: &BrowserProfile) -> String {
 }
 
 /// Outcomes the person meets as a dialog or a notice, not a fault.
-const LAUNCH_BLOCK_CODES: [&str; 13] = [
+const LAUNCH_BLOCK_CODES: [&str; 14] = [
   "FINGERPRINT_EXIT_MISMATCH",
   "LAUNCH_CONSENT_EXPIRED",
   "PROFILE_RUNNING",
@@ -154,6 +154,7 @@ const LAUNCH_BLOCK_CODES: [&str; 13] = [
   "PROFILE_ROUTE_UNAVAILABLE",
   "LAUNCH_CANCELLED",
   "WAYFERN_CROSS_OS_REQUIRES_PLAN",
+  "WAYFERN_LAUNCH_REQUIRES_PLAN",
   "WAYFERN_CROSS_OS_PRIMARY_DEVICE",
 ];
 
@@ -871,10 +872,13 @@ impl BrowserRunner {
         )
         .await;
       // A plan refusal can come from an old token. One new token, one more
-      // try.
-      let refused_for_plan = launched
-        .as_ref()
-        .is_err_and(|e| e.to_string().contains("\"WAYFERN_CROSS_OS_REQUIRES_PLAN\""));
+      // try. Both stages report it: the generation-stage code and the
+      // launch-stage one.
+      let refused_for_plan = launched.as_ref().is_err_and(|e| {
+        let text = e.to_string();
+        text.contains("\"WAYFERN_CROSS_OS_REQUIRES_PLAN\"")
+          || text.contains("\"WAYFERN_LAUNCH_REQUIRES_PLAN\"")
+      });
       if refused_for_plan
         && crate::cloud_auth::CLOUD_AUTH
           .wayfern_token_after_refusal(None)

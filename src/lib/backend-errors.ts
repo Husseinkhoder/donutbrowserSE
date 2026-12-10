@@ -362,6 +362,13 @@ export type BackendErrorCode =
   | "WAYFERN_GENERATION_LIMIT_REACHED"
   // Signing in again is the fix; `detail` names the profile's OS.
   | "WAYFERN_CROSS_OS_REQUIRES_PLAN"
+  // The profile's device is already built (locally, for cross-OS profiles
+  // without a token); it is the browser build that refuses to open on it
+  // without a vendor token. `detail` names the profile's OS.
+  | "WAYFERN_LAUNCH_REQUIRES_PLAN"
+  // A local feature genuinely cannot run on this machine; `detail` names the
+  // missing dependency.
+  | "LOCAL_FEATURE_UNAVAILABLE"
   // `detail` names the profile's OS.
   | "WAYFERN_CROSS_OS_PRIMARY_DEVICE"
   | "WAYFERN_IDENTITY_REFUSED"
@@ -1305,6 +1312,14 @@ export function translateBackendError(t: TFunction, err: unknown): string {
     case "WAYFERN_CROSS_OS_REQUIRES_PLAN":
       return t("backendErrors.wayfernCrossOsRequiresPlan", {
         detail: remoteOsLabel(parsed.params?.detail ?? ""),
+      });
+    case "WAYFERN_LAUNCH_REQUIRES_PLAN":
+      return t("backendErrors.wayfernLaunchRequiresPlan", {
+        detail: remoteOsLabel(parsed.params?.detail ?? ""),
+      });
+    case "LOCAL_FEATURE_UNAVAILABLE":
+      return t("backendErrors.localFeatureUnavailable", {
+        detail: parsed.params?.detail ?? "",
       });
     case "WAYFERN_CROSS_OS_PRIMARY_DEVICE":
       return t("backendErrors.wayfernCrossOsPrimaryDevice", {
