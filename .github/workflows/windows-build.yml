@@ -1,0 +1,147 @@
+name: Windows Build
+
+# A Windows x64 build on every push to main, PR and manual request. The
+# artifacts are build outputs, not releases: a portable ZIP next to the NSIS
+# installer, uploaded as workflow artifacts. The updater is untouched — these
+# builds never feed it.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  STABLE_RELEASE: "true"
+
+jobs:
+  build:
+    name: Windows x64 build
+    runs-on: windows-latest
+    # Builds take roughly an hour; this only stops a hung runner.
+    timeout-minutes: 180
+    env:
+      # The build.rs tag: a stable release tag, so the app does not treat
+      # itself as a nightly.
+      BUILD_TAG: v0.37.2
+      TARGET: x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 #v6.1.1
+        with:
+          run_install: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce #v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: stable
+          targets: ${{ env.TARGET }}
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build frontend
+        run: pnpm build
+
+      - name: Verify frontend dist exists
+        shell: bash
+        run: |
+          if [ ! -f "dist/index.html" ]; then
+            echo "Error: dist/index.html not found after build (static export incomplete)"
+            ls -la dist 2>/dev/null || ls -la
+            exit 1
+          fi
+          echo "Frontend dist verified at $(pwd)/dist (index.html present)"
+
+      - name: Build sidecar binary
+        shell: bash
+        working-directory: ./src-tauri
+        env:
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+        run: |
+          cargo build --bin donut-proxy --target ${{ env.TARGET }} --release
+
+      - name: Copy sidecar binary to Tauri binaries
+        shell: bash
+        run: |
+          mkdir -p src-tauri/binaries
+          cp src-tauri/target/${{ env.TARGET }}/release/donut-proxy.exe src-tauri/binaries/donut-proxy-${{ env.TARGET }}.exe
+
+      - name: Download verified Xray-core sidecar
+        run: node src-tauri/download-xray.mjs --target ${{ env.TARGET }}
+
+      - name: Build Tauri app
+        shell: bash
+        env:
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          TARGET: ${{ env.TARGET }}
+        run: |
+          pnpm tauri build --target ${{ env.TARGET }} --verbose
+
+      - name: Collect artifacts
+        shell: bash
+        env:
+          TAG: v0.37.2
+        run: |
+          VERSION="${TAG#v}"
+          BUNDLE="src-tauri/target/${{ env.TARGET }}/release/bundle"
+
+          # Portable directory, the shape the launcher expects.
+          PORTABLE_DIR="Donut-Portable"
+          mkdir -p "$PORTABLE_DIR"
+
+          # Main executable
+          cp "src-tauri/target/${{ env.TARGET }}/release/donutbrowser.exe" "$PORTABLE_DIR/Donut.exe"
+
+          # Sidecar binaries
+          cp "src-tauri/target/${{ env.TARGET }}/release/donut-proxy.exe" "$PORTABLE_DIR/"
+          cp "src-tauri/binaries/xray-${{ env.TARGET }}.exe" "$PORTABLE_DIR/xray.exe"
+          mkdir -p "$PORTABLE_DIR/licenses"
+          cp "src-tauri/binaries/xray-LICENSE.txt" "$PORTABLE_DIR/licenses/Xray-core-LICENSE.txt"
+
+          # Copy WebView2Loader if present
+          if [ -f "src-tauri/target/${{ env.TARGET }}/release/WebView2Loader.dll" ]; then
+            cp "src-tauri/target/${{ env.TARGET }}/release/WebView2Loader.dll" "$PORTABLE_DIR/"
+          fi
+
+          # Create .portable marker
+          touch "$PORTABLE_DIR/.portable"
+
+          # Create ZIP
+          7z a "Donut_${VERSION}_x64-portable.zip" "$PORTABLE_DIR"
+
+          # The NSIS installer, when the bundle step produced one.
+          NSIS_EXE=""
+          if compgen -G "$BUNDLE/nsis/*.exe" > /dev/null; then
+            cp $BUNDLE/nsis/*.exe ./
+            NSIS_EXE=$(basename $BUNDLE/nsis/*.exe | head -1)
+          fi
+
+          echo "PORTABLE_ZIP=Donut_${VERSION}_x64-portable.zip" >> "$GITHUB_ENV"
+          if [ -n "$NSIS_EXE" ]; then
+            echo "NSIS_EXE=$NSIS_EXE" >> "$GITHUB_ENV"
+          fi
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 #v4.6.2
+        with:
+          name: Donut-Windows-x64
+          retention-days: 14
+          if-no-files-found: warn
+          path: |
+            Donut_*_x64-portable.zip
+            src-tauri/target/x86_64-pc-windows-msvc/release/donutbrowser.exe
+            src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
