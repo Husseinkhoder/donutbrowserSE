@@ -41,7 +41,7 @@ pub const FIELD_IDS: [&str; 9] = [
 
 /// FNV-1a with the stream number folded into the initial state, then
 /// splitmix64, so neighbouring streams do not produce visibly related values.
-fn draw(seed: &str, stream: u64) -> u64 {
+pub(crate) fn draw(seed: &str, stream: u64) -> u64 {
   let mut hash = 0xcbf2_9ce4_8422_2325u64 ^ stream;
   for byte in seed.as_bytes() {
     hash ^= u64::from(*byte);

@@ -701,18 +701,29 @@ impl BrowserRunner {
         let geolocation_applied = generated.geolocation_applied;
 
         // Update the config with the new identity for launching. The profile
-        // stores the id and the location only.
-        wayfern_config.identity_id = Some(generated.identity_id.clone());
+        // stores the id and the location only — except for a locally
+        // synthesized device, which has no vendor identity and travels as
+        // the stored payload, applied at launch through setFingerprint.
+        let local_device = generated.local;
+        wayfern_config.identity_id = generated.identity_id.clone();
         wayfern_config.location = generated.location.clone();
         wayfern_config.identity_baseline = None;
-        wayfern_config.fingerprint = None;
+        wayfern_config.fingerprint = if local_device {
+          Some(generated.fingerprint.clone())
+        } else {
+          None
+        };
 
         // Save the updated identity to the profile so it persists.
         let mut updated_wayfern_config = updated_profile.wayfern_config.clone().unwrap_or_default();
-        updated_wayfern_config.identity_id = Some(generated.identity_id);
+        updated_wayfern_config.identity_id = generated.identity_id;
         updated_wayfern_config.location = generated.location;
         updated_wayfern_config.identity_baseline = None;
-        updated_wayfern_config.fingerprint = None;
+        updated_wayfern_config.fingerprint = if local_device {
+          Some(generated.fingerprint)
+        } else {
+          None
+        };
         // Preserve the randomize flag so it persists across launches
         updated_wayfern_config.randomize_fingerprint_on_launch =
           wayfern_config.randomize_fingerprint_on_launch;
@@ -735,14 +746,14 @@ impl BrowserRunner {
         };
         // Stored now: a launch that fails after this point must not spend
         // another generation on the next try.
-        let generated = updated_wayfern_config.clone();
+        let stored_config = updated_wayfern_config.clone();
         if let Err(e) = self.profile_manager.update_stored(&profile.id, |stored| {
           let config = stored.wayfern_config.get_or_insert_with(Default::default);
-          config.identity_id = generated.identity_id;
-          config.location = generated.location;
+          config.identity_id = stored_config.identity_id.clone();
+          config.location = stored_config.location.clone();
           config.identity_baseline = None;
-          config.fingerprint = None;
-          config.geo_proxy_signature = generated.geo_proxy_signature;
+          config.fingerprint = stored_config.fingerprint.clone();
+          config.geo_proxy_signature = stored_config.geo_proxy_signature.clone();
           true
         }) {
           log::warn!(

@@ -507,13 +507,19 @@ impl ProfileManager {
         {
           Ok(generated) => {
             // The profile stores the identity id and the location, never the
-            // device.
-            config.identity_id = Some(generated.identity_id);
+            // device — unless the device was synthesized locally, which has
+            // no vendor identity and travels as the stored payload.
             config.location = generated.location;
             config.identity_baseline = None;
-            config.fingerprint = None;
+            if generated.local {
+              config.identity_id = None;
+              config.fingerprint = Some(generated.fingerprint);
+            } else {
+              config.identity_id = generated.identity_id;
+              config.fingerprint = None;
+            }
             geolocation_applied = generated.geolocation_applied;
-            fingerprint_source = "generated";
+            fingerprint_source = if generated.local { "local" } else { "generated" };
           }
           Err(e) => {
             // Coded, not wrapped: re-`format!`ing the error here left a string
@@ -1852,9 +1858,15 @@ impl ProfileManager {
         config.os.as_deref(),
       )
     })?;
-    config.identity_id = Some(generated.identity_id);
+    // A locally synthesized device has no vendor identity; its document
+    // travels as the stored payload.
+    config.identity_id = generated.identity_id.clone();
     config.identity_baseline = None;
-    config.fingerprint = None;
+    config.fingerprint = if generated.local {
+      Some(generated.fingerprint)
+    } else {
+      None
+    };
     let named = config.geo_proxy_signature.as_deref()
       == Some(crate::wayfern_manager::NAMED_LOCATION_SIGNATURE);
     match (named, config.location.take()) {

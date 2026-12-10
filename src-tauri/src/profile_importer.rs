@@ -1116,10 +1116,17 @@ impl ProfileImporter {
           // geo_proxy_signature is intentionally left unset here: the first
           // launch's signature-mismatch refresh verifies the location either way.
           Ok(generated) => {
-            config.identity_id = Some(generated.identity_id);
             config.location = generated.location;
             config.identity_baseline = None;
-            config.fingerprint = None;
+            // A locally synthesized device has no vendor identity; its
+            // document travels as the stored payload.
+            if generated.local {
+              config.identity_id = None;
+              config.fingerprint = Some(generated.fingerprint);
+            } else {
+              config.identity_id = generated.identity_id;
+              config.fingerprint = None;
+            }
           }
           Err(e) => {
             let _ = fs::remove_dir_all(&new_profile_dir);

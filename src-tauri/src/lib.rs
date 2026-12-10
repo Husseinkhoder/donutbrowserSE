@@ -206,6 +206,7 @@ mod ip_utils;
 mod launch_gate;
 mod launch_gate_prefs;
 mod legacy_autostart;
+mod local_fingerprint;
 mod live_view;
 mod log_redaction;
 pub mod log_streak;
@@ -2129,7 +2130,9 @@ async fn generate_sample_fingerprint(
       .await
       .map(|generated| SampleFingerprint {
         fingerprint: generated.fingerprint,
-        identity_id: Some(generated.identity_id),
+        // A locally synthesized device has no vendor identity: the form
+        // stores the document alone, and the launch applies it as a payload.
+        identity_id: generated.identity_id,
         location: generated.location,
       })
       .map_err(|e| {
