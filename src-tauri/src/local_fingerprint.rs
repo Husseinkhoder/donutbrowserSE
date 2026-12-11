@@ -885,6 +885,338 @@ pub fn synthesize(
   Some(Value::Object(document))
 }
 
+// ---- Static coherence validation -------------------------------------------
+//
+// A pure check over a finished document: no host input, no stored state, no
+// I/O. It derives the OS family the document itself claims and then holds
+// every OS-marked field to that family. `synthesize` runs it before a device
+// is stored, so an incoherent document fails generation instead of shipping.
+
+/// The OS family a document claims, derived from `navigator.platform`.
+/// `Linux armv8l` reads as android before plain `Linux`, which is a desktop.
+fn claimed_family(platform: &str) -> Option<&'static str> {
+  match platform {
+    "Win32" => Some("windows"),
+    "MacIntel" => Some("macos"),
+    "Linux armv8l" | "Linux aarch64" => Some("android"),
+    "Linux x86_64" => Some("linux"),
+    "iPhone" => Some("ios"),
+    _ => None,
+  }
+}
+
+/// The UA token each family's own UA carries, and the tokens that would name
+/// another family. The iOS row leaves `Mac OS X` out of the foreign set: an
+/// iPhone UA freezes `like Mac OS X` in, exactly as real iOS WebKit does.
+fn family_ua_tokens(family: &str) -> (&'static str, [&'static str; 3]) {
+  match family {
+    "windows" => ("Windows NT", ["Mac OS X", "Android", "iPhone"]),
+    "macos" => ("Mac OS X", ["Windows NT", "Android", "iPhone"]),
+    "linux" => ("X11; Linux", ["Windows NT", "Mac OS X", "Android"]),
+    "android" => ("Android", ["Windows NT", "Mac OS X", "iPhone"]),
+    "ios" => ("iPhone", ["Windows NT", "Android", "X11; Linux"]),
+    _ => ("", ["", "", ""]),
+  }
+}
+
+/// Whether `version` is a plausible Windows `Sec-CH-UA-Platform-Version`:
+/// a `10.0.<build>` Windows 10 answer or the `15.0.0` Windows 11 value —
+/// never a Darwin kernel number.
+fn is_windows_platform_version(version: &str) -> bool {
+  if version == "15.0.0" {
+    return true;
+  }
+  let build = version.strip_prefix("10.0.");
+  build.is_some_and(|build| {
+    !build.is_empty() && build.chars().all(|c| c.is_ascii_digit())
+  })
+}
+
+/// Whether `version` is a plausible macOS PRODUCT version (`14.x.y` or
+/// `15.x.y`), never a Darwin kernel version like `19.0.0` or the frozen
+/// Catalina `10.15.7`.
+fn is_macos_platform_version(version: &str) -> bool {
+  let parts = version.split('.').collect::<Vec<_>>();
+  parts.len() == 3
+    && matches!(parts[0], "14" | "15")
+    && parts.iter().all(|part| {
+      !part.is_empty() && part.chars().all(|c| c.is_ascii_digit())
+    })
+}
+
+/// Whether `version` is a plausible Android answer: `major.0.0`.
+fn is_android_platform_version(version: &str) -> bool {
+  let parts = version.split('.').collect::<Vec<_>>();
+  parts.len() == 3
+    && parts[1] == "0"
+    && parts[2] == "0"
+    && !parts[0].is_empty()
+    && parts[0].chars().all(|c| c.is_ascii_digit())
+    && parts[0].len() <= 2
+}
+
+/// Whether `version` is a plausible iOS answer: `major.minor.0`.
+fn is_ios_platform_version(version: &str) -> bool {
+  let parts = version.split('.').collect::<Vec<_>>();
+  parts.len() == 3
+    && parts[2] == "0"
+    && parts.iter().all(|part| {
+      !part.is_empty() && part.chars().all(|c| c.is_ascii_digit())
+    })
+    && parts[0].len() <= 2
+}
+
+/// Whether `version` is a full Chrome build (`major.minor.build.patch`).
+fn is_full_build(version: &str) -> bool {
+  let parts = version.split('.').collect::<Vec<_>>();
+  parts.len() == 4
+    && parts.iter().all(|part| {
+      !part.is_empty() && part.chars().all(|c| c.is_ascii_digit())
+    })
+}
+
+fn field_str<'a>(document: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
+  document.get(key).and_then(Value::as_str)
+}
+
+fn field_f64(document: &Map<String, Value>, key: &str) -> Option<f64> {
+  document.get(key).and_then(Value::as_f64)
+}
+
+/// The GREASE entry a document names, when its brand list carries one of the
+/// real spellings: `(brand, brands-list version, full-version-list version)`.
+fn grease_entry(document: &Map<String, Value>) -> Option<(&'static str, String, String)> {
+  let brands = serde_json::from_str::<Value>(field_str(document, "brands")?).ok()?;
+  let entries = brands.as_array()?;
+  let third = entries.get(2)?;
+  let (brand, version) = GREASE_BRANDS.iter().find(|(brand, _)| {
+    third.get("brand").and_then(Value::as_str) == Some(*brand)
+  })?;
+  Some((
+    *brand,
+    (*version).to_string(),
+    format!("{version}.0.0.0"),
+  ))
+}
+
+/// The brand-list rules: a Chromium claim carries exactly the three entries
+/// stock Chrome sends — `Chromium`, the browser brand, one GREASE brand —
+/// with the full build behind the browser brand in the full-version list. A
+/// Safari claim carries no brand list at all. `brand_version` is the
+/// document's own `brandVersion`.
+fn brand_violations(document: &Map<String, Value>, into: &mut Vec<String>) {
+  let brand = field_str(document, "brand").unwrap_or_default();
+  let brand_version = field_str(document, "brandVersion").unwrap_or_default();
+  let chromium_claim = brand != "Safari";
+  let brands_json = field_str(document, "brands");
+  let full_json = field_str(document, "fullVersionList");
+  if !chromium_claim {
+    if brands_json.is_some() || full_json.is_some() {
+      into.push("brands: a Safari claim carries no client-hints brand list".to_string());
+    }
+    return;
+  }
+  let Some(brands_json) = brands_json else {
+    into.push("brands: a Chromium claim carries a three-entry brand list".to_string());
+    return;
+  };
+  let Some(full_json) = full_json else {
+    into.push("fullVersionList: a Chromium claim carries one".to_string());
+    return;
+  };
+  let brands = match serde_json::from_str::<Value>(brands_json) {
+    Ok(Value::Array(brands)) => brands,
+    _ => {
+      into.push("brands: not a JSON array".to_string());
+      return;
+    }
+  };
+  let full = match serde_json::from_str::<Value>(full_json) {
+    Ok(Value::Array(full)) => full,
+    _ => {
+      into.push("fullVersionList: not a JSON array".to_string());
+      return;
+    }
+  };
+  if brands.len() != 3 {
+    into.push(format!(
+      "brands: {} entries, stock Chrome sends exactly 3",
+      brands.len()
+    ));
+    return;
+  }
+  if full.len() != 3 {
+    into.push(format!(
+      "fullVersionList: {} entries, stock Chrome sends exactly 3",
+      full.len()
+    ));
+    return;
+  }
+  let name = |entry: &Value| entry.get("brand").and_then(Value::as_str);
+  let version = |entry: &Value| entry.get("version").and_then(Value::as_str);
+  if name(&brands[0]) != Some("Chromium") {
+    into.push("brands[0]: Chromium is the first entry".to_string());
+  }
+  if name(&brands[1]) != Some(brand) || version(&brands[1]) != Some(brand_version) {
+    into.push("brands[1]: the browser brand at the document's brandVersion".to_string());
+  }
+  match grease_entry(document) {
+    Some((grease_brand, grease_version, grease_full)) => {
+      if version(&brands[2]) != Some(grease_version.as_str()) {
+        into.push("brands[2]: the GREASE brand's release version".to_string());
+      }
+      if name(&full[2]) != Some(grease_brand)
+        || version(&full[2]) != Some(grease_full.as_str())
+      {
+        into.push(
+          "fullVersionList[2]: the same GREASE brand, version padded to a full form"
+            .to_string(),
+        );
+      }
+    }
+    None => into.push("brands[2]: one GREASE brand from the release set".to_string()),
+  }
+  if name(&full[0]) != Some("Chromium") || version(&full[0]) != Some(brand_version) {
+    into.push("fullVersionList[0]: Chromium at the brand's major version".to_string());
+  }
+  if name(&full[1]) != Some(brand) || !version(&full[1]).is_some_and(is_full_build) {
+    into.push("fullVersionList[1]: the browser brand at a full build".to_string());
+  }
+  // The full build the full-version list names is the build the UA names.
+  if let Some(ua) = field_str(document, "userAgent") {
+    let ua_build = ua
+      .split("Chrome/")
+      .nth(1)
+      .and_then(|rest| rest.split(' ').next());
+    if let Some(ua_build) = ua_build {
+      if version(&full[1]) != Some(ua_build) {
+        into.push("fullVersionList[1]: the build the UA names".to_string());
+      }
+    }
+  }
+}
+
+/// The renderer and canvas rules: the GPU strings a document claims at the
+/// top level are the strings both parameter blobs report, and the canvas
+/// noise seed is the 32-hex value the profile's lifetime expects.
+fn renderer_and_canvas_violations(document: &Map<String, Value>, into: &mut Vec<String>) {
+  let vendor = field_str(document, "webglVendor").unwrap_or_default();
+  let renderer = field_str(document, "webglRenderer").unwrap_or_default();
+  if vendor.is_empty() {
+    into.push("webglVendor: present".to_string());
+  }
+  if renderer.is_empty() {
+    into.push("webglRenderer: present".to_string());
+  }
+  for key in ["webglParameters", "webgl2Parameters"] {
+    let parsed = field_str(document, key)
+      .and_then(|blob| serde_json::from_str::<Value>(blob).ok());
+    match parsed {
+      Some(Value::Object(params)) => {
+        if params.get("UNMASKED_VENDOR_WEBGL").and_then(Value::as_str) != Some(vendor)
+        {
+          into.push(format!("{key}: UNMASKED_VENDOR_WEBGL matches webglVendor"));
+        }
+        if params.get("UNMASKED_RENDERER_WEBGL").and_then(Value::as_str)
+          != Some(renderer)
+        {
+          into.push(format!("{key}: UNMASKED_RENDERER_WEBGL matches webglRenderer"));
+        }
+      }
+      _ => into.push(format!("{key}: a JSON object of WebGL parameters")),
+    }
+  }
+  match field_str(document, "canvasNoiseSeed") {
+    Some(seed)
+      if seed.len() == 32 && seed.chars().all(|c| c.is_ascii_hexdigit()) => {}
+    Some(seed) => into.push(format!(
+      "canvasNoiseSeed: 32 hex chars, got {} chars",
+      seed.len()
+    )),
+    None => into.push("canvasNoiseSeed: present".to_string()),
+  }
+}
+
+/// The deterministic coherence check for a synthesized or stored device
+/// document. Returns every rule the document breaks, in a fixed order; an
+/// empty vector is a document whose OS-marked fields all name ONE machine.
+pub fn validate_identity_coherence(document: &Value) -> Vec<String> {
+  let mut violations = Vec::new();
+  let Some(document) = document.as_object() else {
+    violations.push("document: a JSON object".to_string());
+    return violations;
+  };
+  let platform = field_str(document, "platform").unwrap_or_default();
+  let Some(family) = claimed_family(platform) else {
+    violations.push(format!("platform: a supported OS claim, got \"{platform}\""));
+    return violations;
+  };
+  // The UA names the same family and no other one.
+  let (own_token, other_tokens) = family_ua_tokens(family);
+  let ua = field_str(document, "userAgent").unwrap_or_default();
+  if !ua.contains(own_token) {
+    violations.push(format!("userAgent: the {family} token \"{own_token}\""));
+  }
+  for token in other_tokens {
+    if !token.is_empty() && ua.contains(token) {
+      violations.push(format!("userAgent: another OS's token \"{token}\" leaked"));
+    }
+  }
+  // Client-hint platform version per family.
+  let version = field_str(document, "platformVersion").unwrap_or_default();
+  let plausible = match family {
+    "windows" => is_windows_platform_version(version),
+    "macos" => is_macos_platform_version(version),
+    "linux" => version.is_empty(),
+    "android" => is_android_platform_version(version),
+    "ios" => is_ios_platform_version(version),
+    _ => false,
+  };
+  if !plausible {
+    violations.push(format!(
+      "platformVersion: a plausible {family} answer, got \"{version}\""
+    ));
+  }
+  // Brand list shape.
+  brand_violations(document, &mut violations);
+  // deviceMemory membership.
+  match field_f64(document, "deviceMemory") {
+    Some(memory) if DEVICE_MEMORY_SET.contains(&memory) => {}
+    Some(memory) => violations.push(format!(
+      "deviceMemory: {memory} is not in the Web API set {{0.25, 0.5, 1, 2, 4, 8}}"
+    )),
+    None => violations.push("deviceMemory: a number in the Web API set".to_string()),
+  }
+  // Model and touch follow the desktop/mobile split of the claim.
+  let mobile = matches!(family, "android" | "ios");
+  let model = field_str(document, "model").unwrap_or_default();
+  if mobile == model.is_empty() {
+    if mobile {
+      violations.push(format!(
+        "model: a handset model on a mobile claim, got \"{model}\""
+      ));
+    } else {
+      violations.push(format!(
+        "model: empty on a desktop claim, got \"{model}\""
+      ));
+    }
+  }
+  let touch = field_f64(document, "maxTouchPoints").unwrap_or_default();
+  if mobile == (touch == 0.0) {
+    if mobile {
+      violations.push(format!(
+        "maxTouchPoints: touch support on a mobile claim, got {touch}"
+      ));
+    } else {
+      violations.push(format!(
+        "maxTouchPoints: no touch on a desktop claim, got {touch}"
+      ));
+    }
+  }
+  renderer_and_canvas_violations(document, &mut violations);
+  violations
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -895,6 +1227,175 @@ mod tests {
       .as_object()
       .cloned()
       .unwrap()
+  }
+
+  /// Run the validator over a mutated document.
+  fn violations_of(doc: &Map<String, Value>) -> Vec<String> {
+    validate_identity_coherence(&Value::Object(doc.clone()))
+  }
+
+  fn has(violations: &[String], needle: &str) -> bool {
+    violations.iter().any(|v| v.contains(needle))
+  }
+
+  /// A three-entry brand list as the payload stores it, with any third brand
+  /// the test needs.
+  fn brand_list_json(third_brand: &str, third_version: &str) -> String {
+    format!(
+      "[{{\"brand\":\"Chromium\",\"version\":\"158\"}},\
+       {{\"brand\":\"Google Chrome\",\"version\":\"158\"}},\
+       {{\"brand\":\"{third_brand}\",\"version\":\"{third_version}\"}}]"
+    )
+  }
+
+  // ---- Static coherence validator -------------------------------------------
+
+  /// Every synthesized document passes: the gate between synthesis and
+  /// storage never trips on its own output, for any OS and any hardware row.
+  #[test]
+  fn every_synthesized_document_is_coherent() {
+    let seeds = [
+      "11111111-2222-3333-4444-555555555555",
+      "91111111-2222-3333-4444-555555555555",
+      "81111111-2222-3333-4444-555555555555",
+    ];
+    for os in ["windows", "macos", "linux", "android", "ios"] {
+      for seed in seeds {
+        let doc = synthesized(os, seed);
+        let violations = violations_of(&doc);
+        assert!(violations.is_empty(), "{os}/{seed}: {violations:?}");
+      }
+    }
+  }
+
+  /// The hybrid the earlier build produced — a macOS platform inside a
+  /// Windows document — is caught by the UA rule and the platform-version
+  /// rule at once, without any page probe. The version stays the Windows 10
+  /// build the windows document carried, which no macOS answer may be.
+  #[test]
+  fn a_mixed_family_document_fails() {
+    let mut doc = synthesized("windows", "51111111-2222-3333-4444-555555555555");
+    doc.insert("platform".to_string(), json!("MacIntel"));
+    doc.insert("platformVersion".to_string(), json!("10.0.19045"));
+    let violations = violations_of(&doc);
+    assert!(has(&violations, "userAgent"), "{violations:?}");
+    assert!(has(&violations, "platformVersion"), "{violations:?}");
+  }
+
+  /// A platform the validator cannot map to a family is named, not guessed.
+  #[test]
+  fn an_unknown_platform_is_named() {
+    let mut doc = synthesized("windows", "51111111-2222-3333-4444-555555555555");
+    doc.insert("platform".to_string(), json!("SunOS"));
+    assert!(has(&violations_of(&doc), "platform:"), "named, not guessed");
+  }
+
+  /// Darwin kernel numbers are never plausible macOS client-hint answers,
+  /// and Linux carries no platform version at all.
+  #[test]
+  fn kernel_platform_versions_fail() {
+    for kernel in ["19.0.0", "10.15.7", "6.5.13"] {
+      let mut doc = synthesized("macos", "52111111-2222-3333-4444-555555555555");
+      doc.insert("platformVersion".to_string(), json!(kernel));
+      let violations = violations_of(&doc);
+      assert!(
+        violations.iter().any(|v| v.contains("platformVersion") && v.contains(kernel)),
+        "{kernel}: {violations:?}"
+      );
+    }
+    let mut doc = synthesized("linux", "52111111-2222-3333-4444-555555555555");
+    doc.insert("platformVersion".to_string(), json!("6.5.13"));
+    assert!(has(&violations_of(&doc), "platformVersion"), "{violations:?}");
+  }
+
+  /// The one-entry brand list the measured profiles carried fails the shape
+  /// rule, and a brand list no stock Chrome could send fails the GREASE rule.
+  #[test]
+  fn brand_list_shape_is_held() {
+    let mut doc = synthesized("windows", "53111111-2222-3333-4444-555555555555");
+    let one_entry = r#"[{"brand":"Google Chrome","version":"158"}]"#;
+    doc.insert("brands".to_string(), json!(one_entry));
+    assert!(has(&violations_of(&doc), "brands: 1 entries"), "{violations:?}");
+
+    let mut doc = synthesized("windows", "53111111-2222-3333-4444-555555555555");
+    doc.remove("brands");
+    doc.remove("fullVersionList");
+    let violations = violations_of(&doc);
+    assert!(has(&violations, "brands:"), "{violations:?}");
+    assert!(has(&violations, "fullVersionList:"), "{violations:?}");
+
+    let mut doc = synthesized("windows", "54111111-2222-3333-4444-555555555555");
+    doc.insert(
+      "brands".to_string(),
+      json!(brand_list_json("NotXBrand", "24")),
+    );
+    assert!(has(&violations_of(&doc), "brands[2]"), "{violations:?}");
+  }
+
+  /// A Safari claim carries no brand list; adding one is a violation.
+  #[test]
+  fn a_safari_claim_cannot_carry_a_brand_list() {
+    let mut doc = synthesized("ios", "58111111-2222-3333-4444-555555555555");
+    doc.insert(
+      "brands".to_string(),
+      json!(brand_list_json("Not(A:Brand", "24")),
+    );
+    assert!(has(&violations_of(&doc), "Safari claim"), "{violations:?}");
+  }
+
+  /// The out-of-set `deviceMemory` the vendor template emitted is named.
+  #[test]
+  fn an_out_of_set_device_memory_fails() {
+    let mut doc = synthesized("windows", "55111111-2222-3333-4444-555555555555");
+    doc.insert("deviceMemory".to_string(), json!(16));
+    let violations = violations_of(&doc);
+    assert!(
+      violations.iter().any(|v| v.contains("deviceMemory") && v.contains("16")),
+      "{violations:?}"
+    );
+  }
+
+  /// Model and touch follow the desktop/mobile split of the claim.
+  #[test]
+  fn model_and_touch_follow_the_claim() {
+    let mut doc = synthesized("windows", "56111111-2222-3333-4444-555555555555");
+    doc.insert("model".to_string(), json!("Pixel 8"));
+    doc.insert("maxTouchPoints".to_string(), json!(5));
+    let violations = violations_of(&doc);
+    assert!(has(&violations, "model"), "{violations:?}");
+    assert!(has(&violations, "maxTouchPoints"), "{violations:?}");
+
+    let mut doc = synthesized("android", "56111111-2222-3333-4444-555555555555");
+    doc.insert("model".to_string(), json!(""));
+    doc.insert("maxTouchPoints".to_string(), json!(0));
+    let violations = violations_of(&doc);
+    assert!(has(&violations, "model"), "{violations:?}");
+    assert!(has(&violations, "maxTouchPoints"), "{violations:?}");
+  }
+
+  /// The renderer the top level claims is the renderer both parameter blobs
+  /// report, and the canvas seed is 32 hex chars.
+  #[test]
+  fn renderer_and_canvas_coupling_is_held() {
+    let mut doc = synthesized("macos", "57111111-2222-3333-4444-555555555555");
+    doc.insert(
+      "webglRenderer".to_string(),
+      json!("ANGLE (Apple, ANGLE Metal Renderer: Apple M9, Unspecified Version)"),
+    );
+    assert!(has(&violations_of(&doc), "UNMASKED_RENDERER_WEBGL"));
+
+    let mut doc = synthesized("macos", "57111111-2222-3333-4444-555555555555");
+    doc.insert("canvasNoiseSeed".to_string(), json!("deadbeef"));
+    assert!(has(&violations_of(&doc), "canvasNoiseSeed"));
+  }
+
+  /// A non-object document is named.
+  #[test]
+  fn a_non_object_document_is_named() {
+    assert_eq!(
+      validate_identity_coherence(&json!("not a document")),
+      vec!["document: a JSON object".to_string()]
+    );
   }
 
   fn text<'a>(doc: &'a Map<String, Value>, key: &str) -> &'a str {
@@ -1174,14 +1675,22 @@ mod tests {
         .iter()
         .any(|(model, _, _, _, _, _, _, _)| ua.contains(&format!("Android 14; {model}")));
       assert!(model_in_ua, "one concrete handset model in the UA: {ua}");
+      // The UA names one handset exactly: the token between "Android 14; "
+      // and the closing paren. "Pixel 8" is a prefix of "Pixel 8 Pro", so
+      // the match must be the whole token, never a substring of it.
+      let ua_model = ua
+        .split("Android 14; ")
+        .nth(1)
+        .and_then(|rest| rest.split(')').next())
+        .unwrap_or_default();
       assert_eq!(
         text(&doc, "model"),
-        ANDROID_HANDSETS
-          .iter()
-          .find(|(model, _, _, _, _, _, _, _)| ua.contains(*model))
-          .map(|(model, _, _, _, _, _, _, _)| *model)
-          .unwrap_or_default(),
+        ua_model,
         "the model field names the same handset the UA names"
+      );
+      assert!(
+        ANDROID_HANDSETS.iter().any(|(model, ..)| *model == ua_model),
+        "the UA model is one of the handsets: {ua_model}"
       );
       let brands: Value = serde_json::from_str(text(&doc, "brands")).unwrap();
       assert_eq!(brands.as_array().unwrap().len(), 3, "a Chromium claim: 3 brand entries");

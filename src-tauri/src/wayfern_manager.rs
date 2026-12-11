@@ -3219,6 +3219,25 @@ impl WayfernManager {
       )
     })?;
 
+    // A document that contradicts itself is never stored: the validator is
+    // the deterministic gate between synthesis and the profile, so a broken
+    // device fails the generation with the rules it broke, instead of
+    // launching and being readable as a fake.
+    let violations = crate::local_fingerprint::validate_identity_coherence(&document);
+    if !violations.is_empty() {
+      let detail = violations.join("; ");
+      log::warn!(
+        "Locally synthesized device incoherent profile={} os={} violations={detail}",
+        profile.id,
+        crate::log_redaction::Plain(os)
+      );
+      return Err(crate::backend_error_with_detail(
+        "LOCAL_FEATURE_UNAVAILABLE",
+        &format!("the synthesized device failed the coherence validator: {detail}"),
+      )
+      .into());
+    }
+
     let mut document = document;
     let geolocation_applied = match exit_location {
       Some(geo) => {
