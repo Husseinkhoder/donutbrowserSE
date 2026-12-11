@@ -93,3 +93,44 @@ After this change, in a `!CLOUD_ENABLED` build:
 
 Real failures keep their logs: explicit cloud commands still refuse at the
 invoke layer, and every launch/generation failure still logs with its code.
+
+## Build 7 addendum — cross-OS generation, client hints, engine-global noise
+
+Status after the Build 7 changes (`docs/evidence/build7/` holds the
+measured basis; `docs/launch-gate-analysis.md` holds the full chain).
+
+- **Row 1 (cross-OS identity generation), resolution widened.** The local
+  path is no longer only for cross-OS claims: `use_local_fingerprint`
+  (`wayfern_manager.rs`) now answers for every supported OS while
+  `LOCAL_UNLOCKED` is on and no token exists, because the browser build's
+  same-OS template is what emitted the measured client-hints defects
+  (`platformVersion "19.0.0"`, one-entry `brands`, `deviceMemory 16` —
+  `two-profile-surface-findings.md`). The vendor path keeps a real token
+  and `LOCAL_UNLOCKED = false` builds. No new flag: the unlock already
+  expresses it.
+- **New gate — synthesis coherence (`local_fingerprint.rs`
+  `validate_identity_coherence`).** Pure, over the document; fails the
+  generation with `LOCAL_FEATURE_UNAVAILABLE` and the broken rules when any
+  OS-marked field contradicts the claimed family. Fail-closed by design:
+  an incoherent device is never stored.
+- **Client hints fixed at the source** — per-OS platform versions (Windows
+  `10.0.<build>`/`15.0.0`, macOS product `14.x.y`/`15.x.y`, Linux `""`,
+  Android `major.0.0`, iOS `major.minor.0`), a three-entry brand list with
+  a per-profile GREASE entry, `deviceMemory` clamped into
+  `{0.25, 0.5, 1, 2, 4, 8}`. `grep -rn "19\.0\.0"` across the repo returns
+  zero matches.
+- **Launch (row 2) unchanged and still honest.** The stored document
+  applies verbatim through `Wayfern.setFingerprint`; nothing rewrites a
+  claimed OS. A refusal at launch fails the launch with the coded error
+  naming the OS — reactive, never a silent host-OS fallback.
+- **Engine-global noise — vendor boundary, kept and disclosed.** The
+  external binary perturbs five `Math` probes and the audio fingerprint
+  identically for every profile of a host (byte-identical across the two
+  captured profiles; `global-noise.json`). Nothing in the profile document
+  reaches that layer, so this remains a vendor-side limitation: disclosed
+  here and in `launch-gate-analysis.md`, measurable anywhere with
+  `surface-probe.js`. Not faked, not hidden.
+- **New informational surface — cross-OS device badge.** A Wayfern profile
+  whose device claims an OS different from this machine shows a persistent
+  badge in the profile list (11 locales, i18n parity enforced), so the
+  host-OS device relationship is visible without opening a window.

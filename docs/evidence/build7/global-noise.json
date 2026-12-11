@@ -1,0 +1,62 @@
+{
+  "$comment": "Engine-global noise, measured from two Wayfern profiles on one Windows host against a local reference Chromium 1255 (Playwright). Sources: docs/evidence/build7/two-profile-surface-findings.md. Profile 1 claimed macOS, Profile 2 claimed Windows; every value below marked identical_across_profiles was BYTE-IDENTICAL in both captures, which is what makes it a global correlator rather than a per-profile value.",
+  "measured_at": "2025-12-11",
+  "reference_browser": "Chromium 1255 (headless, stock, unmodified)",
+  "math": {
+    "$comment": "16 FingerprintJS-style probes. Five deviate from stock Chromium and are byte-identical across profiles; eleven match stock Chromium exactly. powPI(n) is Math.pow(Math.PI, -n).",
+    "perturbed": {
+      "Math.acos(asin(0.123))": {
+        "stock_chromium_1255": 1.4470237543681796,
+        "wayfern_observed": 1.4473588658278522,
+        "identical_across_profiles": true
+      },
+      "Math.asin(0.123)": {
+        "stock_chromium_1255": 0.12377257242671708,
+        "wayfern_observed": 0.12343746096704435,
+        "identical_across_profiles": true
+      },
+      "Math.cos(1e3)": {
+        "stock_chromium_1255": 0.5623790762907029,
+        "wayfern_observed": -0.8390715290095377,
+        "identical_across_profiles": true
+      },
+      "Math.sin(1e3)": {
+        "stock_chromium_1255": 0.8268795405320025,
+        "wayfern_observed": 0.8178819121159085,
+        "identical_across_profiles": true
+      },
+      "Math.tan(-1e3)": {
+        "stock_chromium_1255": -1.4703241557027185,
+        "wayfern_observed": -1.4214488238747245,
+        "identical_across_profiles": true
+      }
+    },
+    "untouched": {
+      "$comment": "These eleven probes matched stock Chromium 1255 bit-for-bit in both profiles; values are the stock ones (powPI measured directly, the rest recorded as identical).",
+      "probes": ["Math.acosh", "Math.asinh", "Math.atan", "Math.atanh", "Math.cosh", "Math.exp", "Math.expm1", "Math.log1p", "powPI(-100)", "Math.sinh", "Math.tanh"],
+      "powPI(-100)": {
+        "stock_chromium_1255": 1.9275814160560206e-50,
+        "wayfern_observed": 1.9275814160560206e-50,
+        "identical_across_profiles": true,
+        "$comment": "Also differs from Node 22's V8 in the last digit, which confirms the profile really runs Chrome 158's V8 and the five deviations are not a version artefact."
+      }
+    }
+  },
+  "audio": {
+    "$comment": "FingerprintJS OfflineAudioContext sum, samples 4500..5000. The observed value is a real perturbation (~5e7 ULPs at this magnitude), not float noise, and is byte-identical across profiles.",
+    "stock_chromium_1255": 124.04347527516074,
+    "wayfern_observed": 124.04347605905059,
+    "delta": 7.84e-7,
+    "identical_across_profiles": true
+  },
+  "canvas": {
+    "$comment": "For contrast: the canvas is NOT global. It differs per profile, and the difference lives entirely in anti-aliasing coverage (0/13420 and 0/14400 pixels differ in the non-transparent shape mask; dominant fill colours are the canonical FingerprintJS ones). Whether the coverage is per-profile seeded or a function of the spoofed GPU document is unresolved - see the Option 1/Option 2 test in the findings.",
+    "geometry_pixels_differing": 792,
+    "geometry_pixels_total": 13420,
+    "text_pixels_differing": 1571,
+    "text_pixels_total": 14400,
+    "shape_mask_pixels_differing": 0
+  },
+  "conclusion": "Math and audio perturbation is a device-global layer inside the external Wayfern binary, applied after the profile document. It cannot be changed from the fingerprint document (verified: the document's seeds do not reach these overrides). It links every profile of one engine user to each other and marks the engine's whole user base by two single values. Disclosed per the work order; the fix would have to come from the vendor binary, which this build does not modify.",
+  "verify_with": "docs/evidence/build7/surface-probe.js"
+}
