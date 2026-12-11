@@ -79,6 +79,59 @@ fn noise_hex(seed: &str, stream: u64) -> String {
     .collect()
 }
 
+/// The values `navigator.deviceMemory` may legally report. Chrome floors the
+/// reading into this set and caps it at 8 no matter how much RAM is installed
+/// — a template that emits `16` is broken, which is exactly what the engine's
+/// own template did (see `two-profile-surface-findings.md`).
+const DEVICE_MEMORY_SET: [f64; 6] = [0.25, 0.5, 1.0, 2.0, 4.0, 8.0];
+
+/// Clamp a RAM amount into the values `navigator.deviceMemory` may report:
+/// floored into the set, capped at 8.
+fn clamp_device_memory(gb: u32) -> u32 {
+  [1u32, 2, 4, 8]
+    .into_iter()
+    .find(|&value| value >= gb)
+    .unwrap_or(8)
+}
+
+/// The GREASE brand entries real Chromium releases send as the third
+/// `Sec-CH-UA` entry: a nonsense brand whose spelling is chosen per release.
+/// A profile picks one row deterministically and keeps it for its whole life.
+const GREASE_BRANDS: [(&str, &str); 3] = [
+  ("Not(A:Brand", "24"),
+  ("Not/A)Brand", "8"),
+  ("Not A;Brand", "99"),
+];
+
+/// The three-entry brand list a Chromium document carries in `Sec-CH-UA` and
+/// `Sec-CH-UA-Full-Version-List`: `Chromium`, the browser brand, and one
+/// GREASE brand for the release. The GREASE pick is a function of the profile
+/// seed, so the same profile always sends the same list. The full-version
+/// list carries the full build for the browser brand and the major for
+/// `Chromium`. Both come back as the JSON-stringified shape the payload's
+/// other list fields (`fonts`, `voices`, `plugins`) use.
+fn brand_lists(seed: &str, brand: &str, chrome_version: &str) -> (String, String) {
+  let major = chrome_major(chrome_version);
+  let (grease_brand, grease_version) = GREASE_BRANDS[(draw(seed, 6) % 3) as usize];
+  let brands = json!([
+    { "brand": "Chromium", "version": major },
+    { "brand": brand, "version": major },
+    { "brand": grease_brand, "version": grease_version },
+  ]);
+  let full_version_list = json!([
+    { "brand": "Chromium", "version": major },
+    { "brand": brand, "version": chrome_version },
+    {
+      "brand": grease_brand,
+      "version": format!("{grease_version}.0.0.0"),
+    },
+  ]);
+  (
+    serde_json::to_string(&brands).unwrap_or_default(),
+    serde_json::to_string(&full_version_list).unwrap_or_default(),
+  )
+}
+
 /// One device descriptor: everything user-identifying a document claims,
 /// computed for one target OS so the fields cannot disagree.
 struct Device {
@@ -86,6 +139,9 @@ struct Device {
   ua_os_token: String,
   /// Whether the UA carries the `Mobile` token (phones).
   mobile_ua: bool,
+  /// `navigator.userAgentData.model`: empty on a desktop claim, the handset
+  /// token on a mobile one — the same token the UA names.
+  model: &'static str,
   /// `navigator.platform`.
   platform: &'static str,
   /// `Sec-CH-UA-Platform`, lowercase, as the header sends it.
@@ -455,6 +511,7 @@ fn device_for(os: &str, seed: &str) -> Option<Device> {
       Some(Device {
         ua_os_token: "Windows NT 10.0; Win64; x64".to_string(),
         mobile_ua: false,
+        model: "",
         platform: "Win32",
         ch_platform: "Windows",
         platform_version: platform_version.to_string(),
@@ -485,6 +542,7 @@ fn device_for(os: &str, seed: &str) -> Option<Device> {
       Some(Device {
         ua_os_token: "Macintosh; Intel Mac OS X 10_15_7".to_string(),
         mobile_ua: false,
+        model: "",
         platform: "MacIntel",
         ch_platform: "macOS",
         platform_version: platform_version.to_string(),
@@ -509,6 +567,7 @@ fn device_for(os: &str, seed: &str) -> Option<Device> {
       Some(Device {
         ua_os_token: "X11; Linux x86_64".to_string(),
         mobile_ua: false,
+        model: "",
         platform: "Linux x86_64",
         ch_platform: "Linux",
         // Chromium sends no Sec-CH-UA-Platform-Version on Linux.
@@ -535,6 +594,7 @@ fn device_for(os: &str, seed: &str) -> Option<Device> {
       Some(Device {
         ua_os_token: format!("Linux; Android {android}; {model}"),
         mobile_ua: true,
+        model,
         platform: "Linux armv8l",
         ch_platform: "Android",
         platform_version: format!("{android}.0.0"),
@@ -555,10 +615,11 @@ fn device_for(os: &str, seed: &str) -> Option<Device> {
       })
     }
     "ios" => {
-      let (_, ios_version, w, h, dpr) = *pick(seed, 1, &IOS_HANDSETS);
+      let (model, ios_version, w, h, dpr) = *pick(seed, 1, &IOS_HANDSETS);
       Some(Device {
         ua_os_token: format!("iPhone; CPU iPhone OS {ios_version} like Mac OS X"),
         mobile_ua: true,
+        model,
         platform: "iPhone",
         ch_platform: "iOS",
         platform_version: format!("{ios_version}.0"),
@@ -680,8 +741,17 @@ pub fn synthesize(
   document.insert("platformVersion".to_string(), json!(&device.platform_version));
   document.insert("brand".to_string(), json!(device.brand));
   document.insert("brandVersion".to_string(), json!(brand_version));
+  document.insert("model".to_string(), json!(device.model));
+  // Client hints travel with the UA, never against it: the same descriptor
+  // computed both lists, so a reader of Sec-CH-UA and a reader of
+  // navigator.platform can never see two different machines.
+  if device.chromium {
+    let (brands, full_version_list) = brand_lists(seed, device.brand, chrome_version);
+    document.insert("brands".to_string(), json!(brands));
+    document.insert("fullVersionList".to_string(), json!(full_version_list));
+  }
   document.insert("hardwareConcurrency".to_string(), json!(device.hardware_concurrency));
-  document.insert("deviceMemory".to_string(), json!(device.device_memory));
+  document.insert("deviceMemory".to_string(), json!(clamp_device_memory(device.device_memory)));
   document.insert("maxTouchPoints".to_string(), json!(device.max_touch_points));
   document.insert("screenWidth".to_string(), json!(claimed_screen.0));
   document.insert("screenHeight".to_string(), json!(claimed_screen.1));
@@ -925,6 +995,130 @@ mod tests {
     }
   }
 
+  /// The brand list is the three entries stock Chrome sends — `Chromium`,
+  /// the browser brand, one GREASE brand — with the full build behind the
+  /// browser brand in the full-version list. The GREASE pick is stable for
+  /// a profile's whole life and always one of the real GREASE spellings.
+  #[test]
+  fn the_brand_list_has_three_entries_and_a_stable_grease() {
+    let doc = synthesized("windows", "44111111-2222-3333-4444-555555555555");
+    let brands: Value = serde_json::from_str(text(&doc, "brands")).unwrap();
+    let entries = brands.as_array().unwrap();
+    assert_eq!(entries.len(), 3, "{brands}");
+    assert_eq!(entries[0]["brand"], json!("Chromium"));
+    assert_eq!(entries[0]["version"], json!("158"));
+    assert_eq!(entries[1]["brand"], json!("Google Chrome"));
+    assert_eq!(entries[1]["version"], json!("158"));
+    let grease = &entries[2];
+    assert!(
+      GREASE_BRANDS
+        .iter()
+        .any(|(brand, version)| grease["brand"] == json!(*brand)
+          && grease["version"] == json!(*version)),
+      "a real GREASE entry, got {grease}"
+    );
+    let full: Value = serde_json::from_str(text(&doc, "fullVersionList")).unwrap();
+    let full = full.as_array().unwrap();
+    assert_eq!(full.len(), 3, "{full}");
+    assert_eq!(full[0]["brand"], json!("Chromium"));
+    assert_eq!(full[0]["version"], json!("158"), "Chromium carries the major");
+    assert_eq!(
+      full[1]["version"],
+      json!("158.0.8127.39"),
+      "the browser brand carries the full build"
+    );
+    // The GREASE pick is a function of the profile id: same profile, same
+    // list, every time.
+    let again = synthesized("windows", "44111111-2222-3333-4444-555555555555");
+    assert_eq!(text(&doc, "brands"), text(&again, "brands"), "stable per profile");
+    assert_eq!(
+      text(&doc, "fullVersionList"),
+      text(&again, "fullVersionList"),
+      "stable per profile"
+    );
+  }
+
+  /// `navigator.deviceMemory` reports one of the Web API's values and never
+  /// the out-of-set `16` the engine's own template emitted.
+  #[test]
+  fn device_memory_is_clamped_into_the_web_api_set() {
+    for gb in [0u32, 1, 3, 4, 6, 8, 12, 16, 64] {
+      let clamped = clamp_device_memory(gb);
+      assert!(
+        DEVICE_MEMORY_SET.contains(&(clamped as f64)),
+        "{gb} GB clamps into the set, got {clamped}"
+      );
+    }
+    assert_eq!(clamp_device_memory(16), 8, "the measured engine bug: 16 -> 8");
+    assert_eq!(clamp_device_memory(3), 4, "floored into the set");
+    for os in ["windows", "macos", "linux", "android", "ios"] {
+      let doc = synthesized(os, "45111111-2222-3333-4444-555555555555");
+      let memory = number(&doc, "deviceMemory");
+      assert!(
+        DEVICE_MEMORY_SET.contains(&memory),
+        "{os}: deviceMemory {memory} is in the set"
+      );
+    }
+  }
+
+  /// Every OS-marked field moves together: UA, platform, platform version,
+  /// brand list, model and touch support are one descriptor's answer, so no
+  /// reader can see two machines. There is no coercion site left in the
+  /// launch path (the stored document applies verbatim), so this alignment
+  /// is the whole guarantee — held here on every OS's output.
+  #[test]
+  fn client_hints_never_contradict_the_navigator_fields() {
+    for (os, ua_token, platform, mobile, desktop) in [
+      ("windows", "Windows NT 10.0", "Win32", false, true),
+      ("macos", "Mac OS X 10_15_7", "MacIntel", false, true),
+      ("linux", "X11; Linux x86_64", "Linux x86_64", false, true),
+      ("android", "Android 14", "Linux armv8l", true, false),
+      ("ios", "iPhone; CPU iPhone OS", "iPhone", true, false),
+    ] {
+      let doc = synthesized(os, "46111111-2222-3333-4444-555555555555");
+      let ua = text(&doc, "userAgent");
+      assert!(ua.contains(ua_token), "{os}: {ua}");
+      assert_eq!(text(&doc, "platform"), platform, "{os}");
+      let model = text(&doc, "model");
+      assert_eq!(model.is_empty(), desktop, "{os}: model \"{model}\"");
+      if !model.is_empty() {
+        assert!(ua.contains(model), "{os}: the UA names the model: {ua}");
+      }
+      assert_eq!(
+        number(&doc, "maxTouchPoints") > 0.0,
+        mobile,
+        "{os}: touch support matches the claim"
+      );
+      // Client hints are a Chromium feature; a Safari claim carries none.
+      assert_eq!(doc.get("brands").is_some(), os != "ios", "{os}: brand list presence");
+      if doc.get("brands").is_none() {
+        continue;
+      }
+      let brands: Value = serde_json::from_str(text(&doc, "brands")).unwrap();
+      let entries = brands.as_array().unwrap();
+      assert_eq!(entries.len(), 3, "{os}: {brands}");
+      assert_eq!(entries[1]["brand"], json!(text(&doc, "brand")), "{os}");
+      assert_eq!(
+        entries[1]["version"],
+        json!(text(&doc, "brandVersion")),
+        "{os}: the brand list and brandVersion agree"
+      );
+      // The full-version list's browser-brand entry carries the exact build
+      // the UA names, so a header reader and a JS reader agree.
+      let ua_build = ua
+        .split("Chrome/")
+        .nth(1)
+        .and_then(|rest| rest.split(' ').next())
+        .unwrap_or_default();
+      let full: Value = serde_json::from_str(text(&doc, "fullVersionList")).unwrap();
+      assert_eq!(
+        full.as_array().unwrap()[1]["version"],
+        json!(ua_build),
+        "{os}: the full build the UA names"
+      );
+    }
+  }
+
   #[test]
   fn a_macos_document_is_macos_shaped() {
     let doc = synthesized("macos", "aaaa1111-2222-3333-4444-555555555555");
@@ -980,6 +1174,17 @@ mod tests {
         .iter()
         .any(|(model, _, _, _, _, _, _, _)| ua.contains(&format!("Android 14; {model}")));
       assert!(model_in_ua, "one concrete handset model in the UA: {ua}");
+      assert_eq!(
+        text(&doc, "model"),
+        ANDROID_HANDSETS
+          .iter()
+          .find(|(model, _, _, _, _, _, _, _)| ua.contains(*model))
+          .map(|(model, _, _, _, _, _, _, _)| *model)
+          .unwrap_or_default(),
+        "the model field names the same handset the UA names"
+      );
+      let brands: Value = serde_json::from_str(text(&doc, "brands")).unwrap();
+      assert_eq!(brands.as_array().unwrap().len(), 3, "a Chromium claim: 3 brand entries");
       let renderer = text(&doc, "webglRenderer");
       assert!(
         renderer.contains("Adreno") || renderer.contains("Mali"),
@@ -1015,8 +1220,12 @@ mod tests {
     assert_eq!(text(&doc, "vendor"), "Apple Computer, Inc.");
     assert_eq!(number(&doc, "maxTouchPoints"), 5.0);
     assert_eq!(number(&doc, "devicePixelRatio"), 3.0);
-    // No Safari brand contradiction: brand stays Safari on iOS.
+    // No Safari brand contradiction: brand stays Safari on iOS, and client
+    // hints (a Chromium feature) do not exist on a WebKit claim.
     assert_eq!(text(&doc, "brand"), "Safari");
+    assert!(doc.get("brands").is_none(), "iOS carries no brand list");
+    assert!(doc.get("fullVersionList").is_none(), "iOS carries no full-version list");
+    assert_eq!(text(&doc, "model"), "iPhone", "the handset model");
   }
 
   /// The document never copies host Windows values into another OS's claim.
