@@ -118,6 +118,23 @@ export function isCrossOsProfile(profile: {
   return profileOs !== getCurrentOS();
 }
 
+/**
+ * The OS a Wayfern profile's device document claims, when it differs from
+ * this machine: the profile runs here on the local engine under another
+ * OS's device, which is what the persistent badge in the profile list
+ * marks. `undefined` for a same-OS device, an unknown value and any other
+ * browser — those carry no cross-OS device.
+ */
+export function getCrossOsDevice(profile: {
+  browser: string;
+  wayfern_config?: { os?: string };
+}): string | undefined {
+  if (profile.browser !== "wayfern") return undefined;
+  const deviceOs = profile.wayfern_config?.os;
+  if (!deviceOs) return undefined;
+  return deviceOs !== getCurrentOS() ? deviceOs : undefined;
+}
+
 export function getOSDisplayName(os: string): string {
   switch (os) {
     case "macos":

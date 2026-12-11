@@ -1620,7 +1620,9 @@
     "viewOnly": "Este perfil foi criado em {{os}} e não é compatível com este sistema",
     "cannotLaunch": "Este perfil foi criado em {{os}} e não é compatível com este sistema",
     "cannotModify": "Não é possível modificar as configurações de sincronização de um perfil de outro sistema operacional",
-    "cannotLaunchUnknown": "Este perfil foi criado em outro sistema operacional e não pode ser aberto aqui"
+    "cannotLaunchUnknown": "Este perfil foi criado em outro sistema operacional e não pode ser aberto aqui",
+    "deviceBadge": "Dispositivo {{os}}",
+    "deviceBadgeTooltip": "Este perfil é executado nesta máquina com um documento de dispositivo {{os}} — o motor local aplica-o ao iniciar."
   },
   "profileInfo": {
     "title": "Detalhes do perfil",

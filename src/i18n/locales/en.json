@@ -1609,7 +1609,9 @@
     "viewOnly": "This profile was created on {{os}} and is not supported on this system",
     "cannotLaunch": "This profile was created on {{os}} and is not supported on this system",
     "cannotModify": "Cannot modify sync settings for a cross-OS profile",
-    "cannotLaunchUnknown": "This profile was created on a different operating system and can't be launched here"
+    "cannotLaunchUnknown": "This profile was created on a different operating system and can't be launched here",
+    "deviceBadge": "{{os}} device",
+    "deviceBadgeTooltip": "This profile runs on this machine with a {{os}} device document — the engine here applies it at launch."
   },
   "profileInfo": {
     "title": "Profile details",

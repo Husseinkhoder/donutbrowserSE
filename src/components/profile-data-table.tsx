@@ -174,6 +174,7 @@ import { type AgentHold, showProfileWindow } from "@/lib/agent-console";
 import { parseBackendError, translateBackendError } from "@/lib/backend-errors";
 import {
   getBrowserDisplayName,
+  getCrossOsDevice,
   getOSDisplayName,
   getOSIcon,
   getProfileIcon,
@@ -3661,6 +3662,18 @@ export function ProfilesDataTable({
                 meta.t("appFeedback.launch.failed"),
               )
             : null;
+          // A Wayfern device claimed as another OS than this machine runs
+          // here on the local engine under that device: persistent, visible
+          // without opening a window, unlike any launch-time notice.
+          const crossOsDevice = getCrossOsDevice(profile);
+          const crossOsDeviceName = crossOsDevice
+            ? getOSDisplayName(crossOsDevice)
+            : "";
+          const crossOsDeviceTooltip = crossOsDevice
+            ? meta.t("crossOs.deviceBadgeTooltip", {
+                os: crossOsDeviceName,
+              })
+            : "";
 
           return (
             <div className="-ml-1 flex max-w-full min-w-0 items-center gap-0.5">
@@ -3703,6 +3716,28 @@ export function ProfilesDataTable({
                 )}
                 {runtime.isRunning && <LiveDot />}
               </button>
+              {crossOsDevice && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <span
+                      data-slot="profile-cross-os-device"
+                      aria-label={crossOsDeviceTooltip}
+                    >
+                      <Badge
+                        variant="soft"
+                        className="shrink-0 px-1.5 py-0 text-xs"
+                      >
+                        {meta.t("crossOs.deviceBadge", {
+                          os: crossOsDeviceName,
+                        })}
+                      </Badge>
+                    </span>
+                  </TooltipTrigger>
+                  <TooltipContent className="max-w-80">
+                    {crossOsDeviceTooltip}
+                  </TooltipContent>
+                </Tooltip>
+              )}
               {launchErrorText && (
                 <Tooltip>
                   <TooltipTrigger asChild>

@@ -1620,7 +1620,9 @@
     "viewOnly": "Ce profil a été créé sur {{os}} et n'est pas pris en charge sur ce système",
     "cannotLaunch": "Ce profil a été créé sur {{os}} et n'est pas pris en charge sur ce système",
     "cannotModify": "Impossible de modifier les paramètres de synchronisation d'un profil d'un autre système d'exploitation",
-    "cannotLaunchUnknown": "Ce profil a été créé sur un autre système d'exploitation et ne peut pas être lancé ici"
+    "cannotLaunchUnknown": "Ce profil a été créé sur un autre système d'exploitation et ne peut pas être lancé ici",
+    "deviceBadge": "Appareil {{os}}",
+    "deviceBadgeTooltip": "Ce profil s'exécute sur cette machine avec un document d'appareil {{os}} — le moteur local l'applique au lancement."
   },
   "profileInfo": {
     "title": "Détails du profil",

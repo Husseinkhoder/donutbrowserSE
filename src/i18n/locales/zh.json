@@ -1609,7 +1609,9 @@
     "viewOnly": "此配置文件在 {{os}} 上创建，不受此系统支持",
     "cannotLaunch": "此配置文件在 {{os}} 上创建，不受此系统支持",
     "cannotModify": "无法修改跨操作系统配置文件的同步设置",
-    "cannotLaunchUnknown": "此配置文件在其他操作系统上创建，无法在此启动"
+    "cannotLaunchUnknown": "此配置文件在其他操作系统上创建，无法在此启动",
+    "deviceBadge": "{{os}} 设备",
+    "deviceBadgeTooltip": "该配置文件在本机上以 {{os}} 设备文档运行，本机引擎会在启动时应用它。"
   },
   "profileInfo": {
     "title": "配置文件详情",

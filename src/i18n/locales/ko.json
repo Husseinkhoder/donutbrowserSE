@@ -1609,7 +1609,9 @@
     "viewOnly": "이 프로필은 {{os}}에서 생성되었으며 이 시스템에서는 지원되지 않습니다",
     "cannotLaunch": "이 프로필은 {{os}}에서 생성되었으며 이 시스템에서는 지원되지 않습니다",
     "cannotModify": "교차 OS 프로필의 동기화 설정을 수정할 수 없습니다",
-    "cannotLaunchUnknown": "이 프로필은 다른 운영 체제에서 생성되어 여기에서 실행할 수 없습니다"
+    "cannotLaunchUnknown": "이 프로필은 다른 운영 체제에서 생성되어 여기에서 실행할 수 없습니다",
+    "deviceBadge": "{{os}} 기기",
+    "deviceBadgeTooltip": "이 프로필은 이 컴퓨터에서 {{os}} 기기 문서로 실행되며, 로컬 엔진이 실행 시 적용합니다."
   },
   "profileInfo": {
     "title": "프로필 세부 정보",

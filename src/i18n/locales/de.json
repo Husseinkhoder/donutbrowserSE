@@ -1609,7 +1609,9 @@
     "viewOnly": "Dieses Profil wurde unter {{os}} erstellt und wird auf diesem System nicht unterstützt",
     "cannotLaunch": "Dieses Profil wurde unter {{os}} erstellt und wird auf diesem System nicht unterstützt",
     "cannotModify": "Die Sync-Einstellungen eines Profils von einem anderen Betriebssystem können nicht geändert werden",
-    "cannotLaunchUnknown": "Dieses Profil wurde auf einem anderen Betriebssystem erstellt und kann hier nicht gestartet werden"
+    "cannotLaunchUnknown": "Dieses Profil wurde auf einem anderen Betriebssystem erstellt und kann hier nicht gestartet werden",
+    "deviceBadge": "{{os}}-Gerät",
+    "deviceBadgeTooltip": "Dieses Profil läuft auf dieser Maschine mit einem {{os}}-Gerätedokument — die lokale Engine wendet es beim Start an."
   },
   "profileInfo": {
     "title": "Profildetails",

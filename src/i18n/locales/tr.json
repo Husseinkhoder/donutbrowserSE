@@ -1609,7 +1609,9 @@
     "viewOnly": "Bu profil {{os}} üzerinde oluşturuldu ve bu sistemde desteklenmiyor",
     "cannotLaunch": "Bu profil {{os}} üzerinde oluşturuldu ve bu sistemde desteklenmiyor",
     "cannotModify": "İşletim sistemleri arası bir profilin eşitleme ayarları değiştirilemez",
-    "cannotLaunchUnknown": "Bu profil başka bir işletim sisteminde oluşturuldu ve burada başlatılamaz"
+    "cannotLaunchUnknown": "Bu profil başka bir işletim sisteminde oluşturuldu ve burada başlatılamaz",
+    "deviceBadge": "{{os}} cihazı",
+    "deviceBadgeTooltip": "Bu profil bu makinede bir {{os}} cihaz belgesiyle çalışır — yerel motor başlatırken uygular."
   },
   "profileInfo": {
     "title": "Profil ayrıntıları",

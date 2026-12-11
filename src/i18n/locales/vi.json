@@ -1609,7 +1609,9 @@
     "viewOnly": "Profile này được tạo trên {{os}} và không được hỗ trợ trên hệ thống này",
     "cannotLaunch": "Profile này được tạo trên {{os}} và không được hỗ trợ trên hệ thống này",
     "cannotModify": "Không thể chỉnh sửa cài đặt đồng bộ cho profile đa hệ điều hành",
-    "cannotLaunchUnknown": "Profile này được tạo trên một hệ điều hành khác và không thể khởi chạy ở đây"
+    "cannotLaunchUnknown": "Profile này được tạo trên một hệ điều hành khác và không thể khởi chạy ở đây",
+    "deviceBadge": "Thiết bị {{os}}",
+    "deviceBadgeTooltip": "Hồ sơ này chạy trên máy này với tài liệu thiết bị {{os}} — engine cục bộ sẽ áp dụng khi khởi chạy."
   },
   "profileInfo": {
     "title": "Chi tiết profile",
