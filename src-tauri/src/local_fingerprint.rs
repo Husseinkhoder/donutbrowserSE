@@ -124,46 +124,128 @@ struct Device {
 // Each entry is a real, shipping configuration. A profile picks one row and
 // keeps it for its whole life; nothing is read from the host machine.
 
-/// MacBook / Mac desktop variants: (model name, GPU renderer tail, cores).
-const MACOS_VARIANTS: [(&str, &str, u32); 5] = [
-  ("MacBook Air (M1)", "Apple M1", 8),
-  ("MacBook Pro 13-inch (M2)", "Apple M2", 8),
-  ("MacBook Pro 14-inch (M2 Pro)", "Apple M2 Pro", 10),
-  ("Mac mini (M2)", "Apple M2", 8),
-  ("iMac 24-inch (M3)", "Apple M3", 8),
+/// Windows GPU/CPU variants: (GPU name, PCI device id, cores, GPU family,
+/// client-hint platform version). The platform version is the build the
+/// `Sec-CH-UA-Platform-Version` header sends: `10.0.<build>` for a Windows 10
+/// machine, `15.0.0` for a Windows 11 one; the UA token itself stays the
+/// Chromium-frozen `Windows NT 10.0` either way, exactly as real Chrome does.
+const WINDOWS_VARIANTS: [(&str, &str, u32, GpuFamily, &str); 8] = [
+  (
+    "NVIDIA GeForce RTX 3060",
+    "0x00002503",
+    12,
+    GpuFamily::Nvidia,
+    "15.0.0",
+  ),
+  (
+    "NVIDIA GeForce RTX 4060",
+    "0x00002882",
+    8,
+    GpuFamily::Nvidia,
+    "15.0.0",
+  ),
+  (
+    "NVIDIA GeForce GTX 1650",
+    "0x00001F82",
+    8,
+    GpuFamily::Nvidia,
+    "10.0.19045",
+  ),
+  (
+    "NVIDIA GeForce RTX 3050 6GB Laptop GPU",
+    "0x000025EC",
+    8,
+    GpuFamily::Nvidia,
+    "10.0.19045",
+  ),
+  ("AMD Radeon RX 6600", "0x000073FF", 12, GpuFamily::Amd, "15.0.0"),
+  (
+    "AMD Radeon(TM) Graphics",
+    "0x00001638",
+    8,
+    GpuFamily::Amd,
+    "10.0.19045",
+  ),
+  (
+    "Intel(R) UHD Graphics 630",
+    "0x00009BC4",
+    8,
+    GpuFamily::Intel,
+    "10.0.19045",
+  ),
+  (
+    "Intel(R) Iris(R) Xe Graphics",
+    "0x000046A6",
+    12,
+    GpuFamily::Intel,
+    "15.0.0",
+  ),
 ];
 
-/// Windows GPU/CPU variants: (GPU name, cores, GPU family).
-const WINDOWS_VARIANTS: [(&str, u32, GpuFamily); 6] = [
-  ("NVIDIA GeForce RTX 3060", 12, GpuFamily::Nvidia),
-  ("NVIDIA GeForce RTX 4060", 8, GpuFamily::Nvidia),
-  ("NVIDIA GeForce GTX 1650", 8, GpuFamily::Nvidia),
-  ("AMD Radeon RX 6600", 12, GpuFamily::Amd),
-  ("Intel(R) UHD Graphics 630", 8, GpuFamily::Intel),
-  ("Intel(R) Iris(R) Xe Graphics", 12, GpuFamily::Intel),
+/// Windows screen fallbacks, (width, height, DPR) in CSS pixels, used when
+/// the user picked no screen and the browser build offers no inventory.
+/// `1536x864` is the answer a 1080p panel at 125% scaling really reports.
+const WINDOWS_SCREENS: [(u32, u32, f64); 5] = [
+  (1920, 1080, 1.0),
+  (2560, 1440, 1.0),
+  (1536, 864, 1.25),
+  (1366, 768, 1.0),
+  (1920, 1200, 1.0),
 ];
 
-/// Linux GPU variants: (renderer, ANGLE vendor, cores).
-const LINUX_VARIANTS: [(&str, &str, u32); 4] = [
+/// Mac variants: (GPU renderer chip, cores, screen, DPR). The screen is the
+/// panel each machine ships with, at the "looks like" resolution macOS
+/// reports; the Mac mini drives an external 4K panel at its 2x default.
+/// The client-hint platform version is the macOS PRODUCT version the chip
+/// supports (Chromium froze the UA token at `10_15_7`; the client-hint value
+/// must not be frozen with it).
+const MACOS_VARIANTS: [(&str, u32, (u32, u32), f64, &str); 6] = [
+  ("Apple M1", 8, (1440, 900), 2.0, "14.7.4"),
+  ("Apple M2", 8, (1512, 982), 2.0, "14.7.4"),
+  ("Apple M2 Pro", 10, (1512, 982), 2.0, "15.1.1"),
+  ("Apple M2", 8, (2560, 1440), 2.0, "15.1.1"),
+  ("Apple M3", 8, (2240, 1260), 2.0, "15.1.1"),
+  ("Apple M4", 10, (1728, 1117), 2.0, "15.3.0"),
+];
+
+/// Linux GPU variants: (renderer, ANGLE vendor, cores, screen, DPR). The
+/// client-hint platform version is an empty string, exactly what Chromium
+/// sends on Linux.
+const LINUX_VARIANTS: [(&str, &str, u32, (u32, u32), f64); 5] = [
   (
     "Mesa Intel(R) UHD Graphics 630 (CFL GT2)",
     "Google Inc. (Intel)",
     12,
+    (1920, 1080),
+    1.0,
   ),
   (
     "Mesa Intel(R) Iris(R) Xe Graphics (ADL GT2)",
     "Google Inc. (Intel)",
     8,
+    (1920, 1200),
+    1.0,
+  ),
+  (
+    "Mesa Intel(R) Arc(TM) Graphics (ADL-S GT3)",
+    "Google Inc. (Intel)",
+    12,
+    (2560, 1440),
+    1.0,
   ),
   (
     "AMD Radeon RX 6600 (radeonsi navi23 LLVM 15.0.7 DRM 3.49)",
     "Google Inc. (AMD)",
     16,
+    (2560, 1440),
+    1.0,
   ),
   (
     "AMD Radeon(TM) Graphics (raphael_mendocino LLVM 15.0.7 DRM 3.54)",
     "Google Inc. (AMD)",
     16,
+    (1920, 1080),
+    1.0,
   ),
 ];
 
@@ -366,26 +448,30 @@ const IOS_VOICES: [&str; 10] = [
 fn device_for(os: &str, seed: &str) -> Option<Device> {
   match os {
     "windows" => {
-      let (gpu, cores, family) = *pick(seed, 1, &WINDOWS_VARIANTS);
+      let (gpu, device_id, cores, family, platform_version) =
+        *pick(seed, 1, &WINDOWS_VARIANTS);
       let label = family.label();
+      let ((screen_w, screen_h), dpr) = *pick(seed, 7, &WINDOWS_SCREENS);
       Some(Device {
         ua_os_token: "Windows NT 10.0; Win64; x64".to_string(),
         mobile_ua: false,
         platform: "Win32",
         ch_platform: "Windows",
-        platform_version: "13.0.0.0".to_string(),
+        platform_version: platform_version.to_string(),
         brand: "Google Chrome",
         gpu_vendor: match family {
           GpuFamily::Nvidia => "Google Inc. (NVIDIA)",
           GpuFamily::Amd => "Google Inc. (AMD)",
           GpuFamily::Intel => "Google Inc. (Intel)",
         },
-        gpu_renderer: format!("ANGLE ({label}, {gpu} Direct3D11 vs_5_0 ps_5_0, D3D11)"),
+        gpu_renderer: format!(
+          "ANGLE ({label}, {gpu} ({device_id}) Direct3D11 vs_5_0 ps_5_0, D3D11)"
+        ),
         hardware_concurrency: cores,
         device_memory: 8,
         max_touch_points: 0,
-        screen: (1920, 1080),
-        device_pixel_ratio: 1.0,
+        screen: (screen_w, screen_h),
+        device_pixel_ratio: dpr,
         fonts: &WINDOWS_FONTS,
         voices: &WINDOWS_VOICES,
         vendor: "Google Inc.",
@@ -395,21 +481,21 @@ fn device_for(os: &str, seed: &str) -> Option<Device> {
       })
     }
     "macos" => {
-      let (_, gpu, cores) = *pick(seed, 1, &MACOS_VARIANTS);
+      let (gpu, cores, screen, dpr, platform_version) = *pick(seed, 1, &MACOS_VARIANTS);
       Some(Device {
         ua_os_token: "Macintosh; Intel Mac OS X 10_15_7".to_string(),
         mobile_ua: false,
         platform: "MacIntel",
         ch_platform: "macOS",
-        platform_version: "10.15.7".to_string(),
+        platform_version: platform_version.to_string(),
         brand: "Google Chrome",
         gpu_vendor: "Google Inc. (Apple)",
         gpu_renderer: format!("ANGLE (Apple, ANGLE Metal Renderer: {gpu}, Unspecified Version)"),
         hardware_concurrency: cores,
         device_memory: 8,
         max_touch_points: 0,
-        screen: (1512, 982),
-        device_pixel_ratio: 2.0,
+        screen,
+        device_pixel_ratio: dpr,
         fonts: &MACOS_FONTS,
         voices: &MACOS_VOICES,
         vendor: "Google Inc.",
@@ -419,21 +505,22 @@ fn device_for(os: &str, seed: &str) -> Option<Device> {
       })
     }
     "linux" => {
-      let (gpu, vendor, cores) = *pick(seed, 1, &LINUX_VARIANTS);
+      let (gpu, vendor, cores, screen, dpr) = *pick(seed, 1, &LINUX_VARIANTS);
       Some(Device {
         ua_os_token: "X11; Linux x86_64".to_string(),
         mobile_ua: false,
         platform: "Linux x86_64",
         ch_platform: "Linux",
-        platform_version: "6.5.13".to_string(),
+        // Chromium sends no Sec-CH-UA-Platform-Version on Linux.
+        platform_version: String::new(),
         brand: "Google Chrome",
         gpu_vendor: vendor,
         gpu_renderer: format!("ANGLE ({vendor}, {gpu}, OpenGL 4.6)"),
         hardware_concurrency: cores,
         device_memory: 8,
         max_touch_points: 0,
-        screen: (1920, 1080),
-        device_pixel_ratio: 1.0,
+        screen,
+        device_pixel_ratio: dpr,
         fonts: &LINUX_FONTS,
         voices: &[], // speech-dispatcher voices vary; none is the common case
         vendor: "Google Inc.",
@@ -450,7 +537,7 @@ fn device_for(os: &str, seed: &str) -> Option<Device> {
         mobile_ua: true,
         platform: "Linux armv8l",
         ch_platform: "Android",
-        platform_version: format!("{android}.0.0.0"),
+        platform_version: format!("{android}.0.0"),
         brand: "Google Chrome",
         gpu_vendor,
         gpu_renderer: gpu_renderer.to_string(),
@@ -474,7 +561,7 @@ fn device_for(os: &str, seed: &str) -> Option<Device> {
         mobile_ua: true,
         platform: "iPhone",
         ch_platform: "iOS",
-        platform_version: format!("{ios_version}.0.0"),
+        platform_version: format!("{ios_version}.0"),
         brand: "Safari",
         gpu_vendor: "Apple Inc.",
         gpu_renderer: "Apple GPU".to_string(),
@@ -753,22 +840,88 @@ mod tests {
   /// contradiction is impossible — this test holds the derivation to it.
   #[test]
   fn the_ua_platform_and_client_hints_name_one_os() {
-    let expectations = [
+    for (os, ua_token, platform) in [
       (
         "macos",
         "Macintosh; Intel Mac OS X 10_15_7",
         "MacIntel",
-        "10.15.7",
       ),
-      ("linux", "X11; Linux x86_64", "Linux x86_64", "6.5.13"),
-      ("windows", "Windows NT 10.0; Win64; x64", "Win32", "13.0.0.0"),
-    ];
-    for (os, ua_token, platform, ch_version) in expectations {
+      ("linux", "X11; Linux x86_64", "Linux x86_64"),
+      ("windows", "Windows NT 10.0; Win64; x64", "Win32"),
+    ] {
       let doc = synthesized(os, "11111111-2222-3333-4444-555555555555");
       let ua = text(&doc, "userAgent");
       assert!(ua.contains(ua_token), "{os}: UA \"{ua}\" lacks \"{ua_token}\"");
       assert_eq!(text(&doc, "platform"), platform, "{os}: navigator.platform");
-      assert_eq!(text(&doc, "platformVersion"), ch_version, "{os}: CH platform version");
+    }
+    // The client-hint platform version follows the product, not a kernel
+    // number: a Windows 10 build or the Windows 11 value, a macOS product
+    // version, an empty string on Linux (Chromium sends none there).
+    let version_of = |os: &str, seed: &str| {
+      text(
+        &synthesized(os, seed),
+        "platformVersion",
+      )
+      .to_string()
+    };
+    let seeds = [
+      "11111111-2222-3333-4444-555555555555",
+      "91111111-2222-3333-4444-555555555555",
+    ];
+    for seed in seeds {
+      let win = version_of("windows", seed);
+      let win10 = win.starts_with("10.0.")
+        && win.len() > 5
+        && win[5..].chars().all(|c| c.is_ascii_digit());
+      assert!(win == "15.0.0" || win10, "windows CH platform version {win}");
+      let mac = version_of("macos", seed);
+      assert!(
+        (mac.starts_with("14.") || mac.starts_with("15.")) && mac.split('.').count() == 3,
+        "macOS CH platform version {mac} is a product version"
+      );
+      assert!(!mac.starts_with("10.15."), "the frozen Catalina value leaks: {mac}");
+      assert_eq!(version_of("linux", seed), "", "Linux sends no CH platform version");
+      let android = version_of("android", seed);
+      assert!(
+        android == "14.0.0",
+        "Android CH platform version {android} is major.0.0"
+      );
+      let ios = version_of("ios", seed);
+      assert!(
+        ios.split('.').count() == 3 && ios.ends_with(".0"),
+        "iOS CH platform version {ios} is major.minor.0"
+      );
+    }
+  }
+
+  /// A Windows document names a real Windows device: an ANGLE/Direct3D
+  /// renderer with a PCI device id in the driver's own format, a Windows font
+  /// set, a desktop DPR from the scaling pool and no OpenGL anywhere.
+  #[test]
+  fn a_windows_document_is_windows_shaped() {
+    for seed in [
+      "77777777-2222-3333-4444-555555555555",
+      "78777777-2222-3333-4444-555555555555",
+      "79777777-2222-3333-4444-555555555555",
+    ] {
+      let doc = synthesized("windows", seed);
+      let renderer = text(&doc, "webglRenderer");
+      assert!(renderer.starts_with("ANGLE ("), "{renderer}");
+      assert!(renderer.contains("Direct3D11 vs_5_0 ps_5_0, D3D11"), "{renderer}");
+      assert!(renderer.contains("(0x0000"), "a PCI device id in {renderer}");
+      assert!(!renderer.contains("OpenGL"), "{renderer}");
+      assert_eq!(text(&doc, "platform"), "Win32");
+      let fonts: Vec<String> = serde_json::from_str(text(&doc, "fonts")).unwrap();
+      assert!(fonts.contains(&"Segoe UI".to_string()), "Windows font set");
+      assert!(!fonts.contains(&"Helvetica Neue".to_string()), "no Mac font on Windows");
+      let dpr = number(&doc, "devicePixelRatio");
+      assert!(dpr == 1.0 || dpr == 1.25, "desktop Windows DPR {dpr}");
+      let params: Value = serde_json::from_str(text(&doc, "webglParameters")).unwrap();
+      assert_eq!(
+        params["UNMASKED_RENDERER_WEBGL"].as_str(),
+        Some(renderer),
+        "the parameter blob agrees with the top-level renderer"
+      );
     }
   }
 
