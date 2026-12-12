@@ -103,6 +103,39 @@ const GREASE_BRANDS: [(&str, &str); 3] = [
   ("Not A;Brand", "99"),
 ];
 
+/// The device pixel ratios a desktop machine plausibly reports: 100%,
+/// 125% and 150% Windows scaling, and 2x HiDPI panels.
+const DESKTOP_DPRS: [f64; 4] = [1.0, 1.25, 1.5, 2.0];
+
+/// Whether a stored panel is plausible for a desktop device of the host OS:
+/// a full-size desktop-shaped panel, neither a phone's 360x800 nor an
+/// absurd aspect. A stored panel that passes survives the host-OS fallback
+/// as this launch's display; one that does not is replaced by the host
+/// shape's own panel.
+pub(crate) fn desktop_screen_plausible(width: f64, height: f64) -> bool {
+  if !(width >= 1280.0 && height >= 720.0) {
+    return false;
+  }
+  let long = width.max(height);
+  let short = width.min(height);
+  short > 0.0 && long / short <= 2.0
+}
+
+/// The nearest desktop scale for a stored one, ties to the lower: a phone's
+/// 3.0 reads as a 2.0 display, never as a 1.0 one.
+pub(crate) fn coerce_dpr_to_desktop(dpr: f64) -> f64 {
+  let mut best = DESKTOP_DPRS[0];
+  let mut best_gap = (dpr - best).abs();
+  for candidate in DESKTOP_DPRS.iter().skip(1) {
+    let gap = (dpr - candidate).abs();
+    if gap < best_gap {
+      best = *candidate;
+      best_gap = gap;
+    }
+  }
+  best
+}
+
 /// The three-entry brand list a Chromium document carries in `Sec-CH-UA` and
 /// `Sec-CH-UA-Full-Version-List`: `Chromium`, the browser brand, and one
 /// GREASE brand for the release. The GREASE pick is a function of the profile
@@ -885,6 +918,151 @@ pub fn synthesize(
   Some(Value::Object(document))
 }
 
+// ---- The launch-time host-OS fallback ---------------------------------------
+//
+// The external browser build refuses to apply any fingerprint document that
+// claims another operating system than the machine runs when the session
+// carries no `wayfernToken` — measured, not assumed
+// (`docs/launch-gate-analysis.md` §4). A cross-OS profile therefore cannot
+// launch offline on its stored document, whatever that document says. The
+// launch's answer is this coercion: rebuild, in memory only, one coherent
+// device of the host OS from the same per-profile derivation the stored
+// document came from, and keep every field that does not mark an operating
+// system, so the profile still runs on its own device — just the host
+// shape of it. The stored profile on disk keeps its own claim; the launch
+// discloses the swap through the fallback event.
+
+/// The fields a coerced document carries over from the stored one because
+/// they say nothing about an operating system: the profile's own panel and
+/// scale (when plausible for a desktop), cores, memory, audio shape, noise
+/// seed, media preferences, connection answers and location.
+const CARRY_OVER_KEYS: [&str; 20] = [
+  "audioSampleRate",
+  "audioMaxChannelCount",
+  "canvasNoiseSeed",
+  "connectionDownlink",
+  "connectionEffectiveType",
+  "connectionRtt",
+  "cookieEnabled",
+  "doNotTrack",
+  "hdrSupport",
+  "indexedDb",
+  "language",
+  "languages",
+  "latitude",
+  "localStorage",
+  "longitude",
+  "prefersContrast",
+  "prefersDarkMode",
+  "prefersReducedData",
+  "prefersReducedMotion",
+  "sessionStorage",
+];
+
+/// The location keys, carried over explicitly: a coerced device runs in
+/// the profile's own place, not the host machine's. Timezone offset
+/// follows the timezone it was derived from.
+const CARRY_OVER_LOCATION_KEYS: [&str; 2] = ["timezone", "timezoneOffset"];
+
+/// Rebuild `stored` as one coherent device of `host_os`, in memory.
+///
+/// The OS-marked field set — UA, `platform`, client-hint platform version,
+/// `brand`/`brandVersion`, the three-entry brand lists, `model`, touch,
+/// `vendor`, `productSub`, the GPU vendor/renderer and both parameter
+/// blobs, fonts, voices — comes from the host descriptor the profile's own
+/// seed picks, through the one builder (`synthesize`) and the one
+/// client-hints builder (`brand_lists`) every stored document uses, so a
+/// coerced document cannot disagree with itself in any field
+/// `validate_identity_coherence` checks. What says nothing about an OS is
+/// carried over from `stored`: the panel when it is a plausible desktop
+/// panel (with its scale coerced into the desktop set), the cores when in
+/// range, the memory clamped into the Web API set, the audio fields, the
+/// 32-hex canvas seed, the media and connection answers, the location and
+/// any key the rebuilt document does not carry.
+///
+/// `None` when `host_os` names no supported OS. The caller validates the
+/// result and never sends a document the validator rejects.
+pub fn coerce_document_to_host_os(
+  stored: &Map<String, Value>,
+  profile_id: &str,
+  host_os: &str,
+  chrome_version: &str,
+) -> Option<Map<String, Value>> {
+  let seed = profile_id.trim();
+  // The panel survives where it is desktop-plausible; a phone's panel does
+  // not, and the host shape's own panel takes over.
+  let number = |key: &str| -> Option<f64> {
+    stored.get(key).and_then(|value| {
+      value
+        .as_f64()
+        .or_else(|| value.as_str().and_then(|s| s.trim().parse::<f64>().ok()))
+    })
+  };
+  let stored_screen = match (number("screenWidth"), number("screenHeight")) {
+    (Some(width), Some(height)) if desktop_screen_plausible(width, height) => {
+      Some((width.min(u32::MAX as f64) as u32, height.min(u32::MAX as f64) as u32))
+    }
+    _ => None,
+  };
+  let rebuilt = synthesize(seed, host_os, chrome_version, stored_screen, None)?;
+  let mut document = rebuilt.as_object()?.clone();
+  // The rebuilt document's own canvas seed, for the one repair below: a
+  // stored seed that is not 32 hex chars is replaced by it, never shipped.
+  let rebuilt_seed = document.get("canvasNoiseSeed").cloned();
+
+  // Scale: the kept panel's own scale, coerced into the desktop set — a
+  // phone's 3.0 reads as a 2.0 display, a Mac's 2.0 stays 2.0.
+  if stored_screen.is_some() {
+    if let Some(dpr) = number("devicePixelRatio") {
+      document.insert("devicePixelRatio".to_string(), json!(coerce_dpr_to_desktop(dpr)));
+    }
+  }
+  // Cores: kept where the stored count is one a real machine reports.
+  if let Some(cores) = number("hardwareConcurrency") {
+    if cores >= 1.0 && cores <= 32.0 && cores.fract() == 0.0 {
+      document.insert("hardwareConcurrency".to_string(), json!(cores as u32));
+    }
+  }
+  // Memory: the stored value when the Web API can report it, otherwise the
+  // clamp that floors it into the set — 16 reads as 8, never as 16.
+  if let Some(memory) = number("deviceMemory") {
+    let clamped = if DEVICE_MEMORY_SET.contains(&memory) {
+      memory
+    } else {
+      clamp_device_memory(memory.max(1.0) as u32) as f64
+    };
+    document.insert("deviceMemory".to_string(), json!(clamped));
+  }
+  // Everything that travels with the profile, not the OS: audio shape,
+  // noise seed, media preferences, connection answers, location.
+  for key in CARRY_OVER_KEYS.iter().chain(CARRY_OVER_LOCATION_KEYS.iter()) {
+    if let Some(value) = stored.get(*key) {
+      if !value.is_null() {
+        document.insert((*key).to_string(), value.clone());
+      }
+    }
+  }
+  // Unknown stored keys pass through untouched: the coercion rewrites what
+  // marks an operating system, not the profile's other data.
+  for (key, value) in stored {
+    document.entry(key.clone()).or_insert_with(|| value.clone());
+  }
+  // The canvas seed must stay 32 hex chars: a stored one that is not —
+  // carried by the lists above or by an unknown key — is replaced by the
+  // rebuilt document's own seed.
+  let seed_valid = matches!(
+    document.get("canvasNoiseSeed"),
+    Some(Value::String(seed_hex))
+      if seed_hex.len() == 32 && seed_hex.chars().all(|c| c.is_ascii_hexdigit())
+  );
+  if !seed_valid {
+    if let Some(seed_hex) = rebuilt_seed {
+      document.insert("canvasNoiseSeed".to_string(), seed_hex);
+    }
+  }
+  Some(document)
+}
+
 // ---- Static coherence validation -------------------------------------------
 //
 // A pure check over a finished document: no host input, no stored state, no
@@ -1395,6 +1573,197 @@ mod tests {
     assert_eq!(
       validate_identity_coherence(&json!("not a document")),
       vec!["document: a JSON object".to_string()]
+    );
+  }
+
+  // ---- The launch-time host-OS fallback -------------------------------------
+
+  /// Every source OS coerced onto every desktop host yields a document the
+  /// validator holds: the whole point of the fallback is launching on a
+  /// device that reads as ONE machine of the host OS.
+  #[test]
+  fn every_cross_os_coercion_passes_the_validator_on_every_host() {
+    let sources = ["macos", "linux", "android", "ios"];
+    let hosts = ["windows", "linux", "macos"];
+    let seeds = [
+      "61111111-2222-3333-4444-555555555555",
+      "62222222-2222-3333-4444-555555555555",
+    ];
+    for host in hosts {
+      for source in sources {
+        for seed in seeds {
+          let stored = synthesized(source, seed);
+          let coerced = coerce_document_to_host_os(&stored, seed, host, "158.0.8127.39")
+            .unwrap_or_else(|| panic!("{source} does not coerce onto {host}"));
+          let violations = validate_identity_coherence(&Value::Object(coerced.clone()));
+          assert!(
+            violations.is_empty(),
+            "{source} coerced onto {host} (seed {seed}) breaks {}",
+            violations.join("; ")
+          );
+          // The claim moved, coherently: the platform names the host.
+          assert_eq!(
+            claimed_family(text(&coerced, "platform")),
+            Some(host),
+            "{source} onto {host}: platform {}",
+            text(&coerced, "platform")
+          );
+        }
+      }
+    }
+  }
+
+  /// The coercion keeps what says nothing about an OS — the profile's own
+  /// panel (when desktop-plausible, with its scale coerced), cores, memory,
+  /// audio shape, canvas seed and location — and erases the marks that
+  /// would betray the source OS.
+  #[test]
+  fn the_coercion_keeps_the_profiles_own_traits() {
+    let seed = "63111111-2222-3333-4444-555555555555";
+    // A macOS document coerced onto Windows: the Mac's 1440x900 panel is a
+    // plausible desktop panel and survives, at a desktop scale; the cores
+    // and the memory survive; the canvas seed, the audio shape and the
+    // location survive; the GPU, fonts, voices and client hints do not.
+    let stored = synthesized("macos", seed);
+    let stored_seed = text(&stored, "canvasNoiseSeed").to_string();
+    let stored_cores = number(&stored, "hardwareConcurrency");
+    let stored_audio = text(&stored, "audioSampleRate").to_string();
+    let mut stored = stored;
+    stored.insert("timezone".to_string(), json!("Asia/Taipei"));
+    stored.insert("timezoneOffset".to_string(), json!(480));
+    stored.insert("language".to_string(), json!("zh-TW"));
+    stored.insert("latitude".to_string(), json!(25.0330));
+    let coerced = coerce_document_to_host_os(&stored, seed, "windows", "158.0.8127.39").unwrap();
+    assert_eq!(text(&coerced, "platform"), "Win32", "the claim moved to Windows");
+    assert_eq!(
+      number(&coerced, "screenWidth") as u32,
+      number(&stored, "screenWidth") as u32,
+      "the Mac panel survives as a desktop panel"
+    );
+    assert!(
+      DESKTOP_DPRS.contains(&number(&coerced, "devicePixelRatio")),
+      "the scale is a desktop scale, got {}",
+      number(&coerced, "devicePixelRatio")
+    );
+    assert_eq!(number(&coerced, "hardwareConcurrency"), stored_cores);
+    assert_eq!(text(&coerced, "audioSampleRate"), stored_audio);
+    assert_eq!(text(&coerced, "canvasNoiseSeed"), stored_seed);
+    assert_eq!(text(&coerced, "timezone"), "Asia/Taipei");
+    assert_eq!(number(&coerced, "timezoneOffset"), 480.0);
+    assert_eq!(text(&coerced, "language"), "zh-TW");
+    assert_eq!(number(&coerced, "latitude"), 25.0330);
+    assert!(!text(&coerced, "webglRenderer").contains("Apple"), "the GPU moved");
+    assert!(!text(&coerced, "userAgent").contains("Mac OS X"), "the UA moved");
+    // The fonts and voices are the host OS's own sets.
+    let fonts: Vec<String> =
+      serde_json::from_str(text(&coerced, "fonts")).expect("fonts are a JSON array");
+    let host_fonts: Vec<String> = serde_json::from_str(
+      text(&synthesized("windows", seed), "fonts"),
+    )
+    .expect("the Windows fonts are a JSON array");
+    assert_eq!(fonts, host_fonts, "the coerced document carries the host fonts");
+  }
+
+  /// A phone coerced onto a desktop host loses every mobile mark: the
+  /// handset panel, the model, the touch points and the mobile UA token.
+  #[test]
+  fn a_phone_coerced_to_a_desktop_loses_every_mobile_mark() {
+    let seed = "64111111-2222-3333-4444-555555555555";
+    for source in ["android", "ios"] {
+      let stored = synthesized(source, seed);
+      let coerced =
+        coerce_document_to_host_os(&stored, seed, "windows", "158.0.8127.39").unwrap();
+      assert_eq!(text(&coerced, "platform"), "Win32", "{source}: platform");
+      assert_eq!(text(&coerced, "model"), "", "{source}: the model is a desktop's");
+      assert_eq!(
+        number(&coerced, "maxTouchPoints"),
+        0.0,
+        "{source}: a desktop has no touch"
+      );
+      assert!(
+        !text(&coerced, "userAgent").contains("Mobile"),
+        "{source}: the UA is a desktop UA"
+      );
+      // The handset's 360x800 panel did not survive; the launch claims a
+      // desktop-shaped panel of the host OS instead.
+      assert!(
+        desktop_screen_plausible(number(&coerced, "screenWidth"), number(&coerced, "screenHeight")),
+        "{source}: the panel is a desktop panel"
+      );
+    }
+  }
+
+  /// Two profiles coerced onto one host never share one device: the host
+  /// GPU row is picked from each profile's own seed, and the canvas seeds
+  /// are the profiles' own.
+  #[test]
+  fn two_profiles_coerced_to_one_host_stay_distinct() {
+    let stored_a = synthesized("macos", "65111111-2222-3333-4444-555555555555");
+    let stored_b = synthesized("macos", "65222222-2222-3333-4444-555555555555");
+    let a = coerce_document_to_host_os(&stored_a, "65111111-2222-3333-4444-555555555555", "windows", "158.0.8127.39").unwrap();
+    let b = coerce_document_to_host_os(&stored_b, "65222222-2222-3333-4444-555555555555", "windows", "158.0.8127.39").unwrap();
+    assert_ne!(
+      text(&a, "canvasNoiseSeed"),
+      text(&b, "canvasNoiseSeed"),
+      "each profile keeps its own noise"
+    );
+    assert_ne!(a, b, "two coerced profiles are two devices");
+  }
+
+  /// The panel plausibility rule: desktop-shaped panels survive, phone
+  /// panels and absurd shapes do not.
+  #[test]
+  fn the_panel_rule_knows_what_a_desktop_looks_like() {
+    for (width, height, plausible) in [
+      (1920.0, 1080.0, true),
+      (1440.0, 900.0, true),
+      (2560.0, 1440.0, true),
+      (1536.0, 864.0, true),
+      (1280.0, 720.0, true),
+      (1366.0, 768.0, true),
+      (360.0, 800.0, false),
+      (390.0, 844.0, false),
+      (1280.0, 600.0, false),
+      (0.0, 0.0, false),
+    ] {
+      assert_eq!(
+        desktop_screen_plausible(width, height),
+        plausible,
+        "{width}x{height} desktop-plausible = {plausible}"
+      );
+    }
+  }
+
+  /// The scale coercion: a phone's 3.0 reads as a 2.0 display, a Mac's 2.0
+  /// stays 2.0, and the answer is always a scale a desktop reports.
+  #[test]
+  fn the_scale_coercion_lands_on_a_desktop_scale() {
+    for (stored, expected) in [
+      (3.0, 2.0),
+      (2.0, 2.0),
+      (1.5, 1.5),
+      (1.25, 1.25),
+      (1.0, 1.0),
+      (2.25, 2.0),
+    ] {
+      assert_eq!(coerce_dpr_to_desktop(stored), expected, "{stored} coerces to {expected}");
+      assert!(DESKTOP_DPRS.contains(&coerce_dpr_to_desktop(stored)));
+    }
+  }
+
+  /// A stored canvas seed that is not 32 hex chars is dropped, and the
+  /// rebuilt document's own seed stands instead.
+  #[test]
+  fn a_broken_canvas_seed_is_replaced_by_the_rebuilt_one() {
+    let seed = "66111111-2222-3333-4444-555555555555";
+    let mut stored = synthesized("macos", seed);
+    stored.insert("canvasNoiseSeed".to_string(), json!("deadbeef"));
+    let coerced = coerce_document_to_host_os(&stored, seed, "windows", "158.0.8127.39").unwrap();
+    let rebuilt_seed = text(&synthesized("windows", seed), "canvasNoiseSeed");
+    assert_eq!(text(&coerced, "canvasNoiseSeed"), rebuilt_seed);
+    assert!(
+      violations_of(&coerced).is_empty(),
+      "the document with the replaced seed is coherent"
     );
   }
 

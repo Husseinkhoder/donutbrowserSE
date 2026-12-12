@@ -483,6 +483,27 @@ pub mod gate {
     Some(crate::backend_error("CLOUD_DISABLED"))
   }
 
+  /// Whether a cross-OS profile may run this launch on a coherent host-OS
+  /// device. The external browser build refuses to apply any fingerprint
+  /// document that claims another operating system than the machine runs
+  /// when the session carries no `wayfernToken` — measured on a Windows
+  /// host with a locally synthesized macOS profile (see
+  /// `docs/launch-gate-analysis.md` §4). With that refusal unconditional
+  /// offline, the launch falls back, in memory and disclosed to the user,
+  /// to a coherent device of the host OS; the stored profile keeps its own
+  /// claim. The default allows the fallback; `DONUT_STRICT_PLAN_CHECKS=1`
+  /// restores the engine's own refusal as the only answer, so a strict
+  /// build keeps the coded cross-OS failure instead.
+  pub fn allow_cross_os_launch_fallback() -> bool {
+    allow_cross_os_launch_fallback_from(std::env::var_os("DONUT_STRICT_PLAN_CHECKS").as_deref())
+  }
+
+  /// The pure half of `allow_cross_os_launch_fallback`, so tests do not
+  /// race on the environment.
+  fn allow_cross_os_launch_fallback_from(value: Option<&std::ffi::OsStr>) -> bool {
+    !strict_plan_checks_from(value)
+  }
+
   #[cfg(test)]
   mod tests {
     use super::*;
@@ -516,6 +537,27 @@ pub mod gate {
       for no in no_values {
         assert!(!strict_plan_checks_from(no), "{no:?} reads as permissive");
       }
+    }
+
+    #[test]
+    fn the_launch_fallback_follows_the_strict_switch() {
+      // The default build allows the disclosed host-OS launch fallback; the
+      // strict switch is its single opt-out.
+      assert!(allow_cross_os_launch_fallback_from(None));
+      assert!(allow_cross_os_launch_fallback_from(Some(std::ffi::OsStr::new(
+        "off"
+      ))));
+      for yes in ["1", "true", "YES", "on"] {
+        assert!(
+          !allow_cross_os_launch_fallback_from(Some(std::ffi::OsStr::new(yes))),
+          "{yes} reads as strict, so the fallback is off"
+        );
+      }
+      assert_eq!(
+        allow_cross_os_launch_fallback(),
+        !strict_plan_checks(),
+        "the env-backed half agrees with the pure one"
+      );
     }
 
     #[test]

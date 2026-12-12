@@ -1978,7 +1978,22 @@ impl WayfernManager {
   /// that refuses to open the window on it without a vendor token. That is a
   /// launch-stage vendor gate, reported as its own code so the message can
   /// say exactly which dependency is missing.
-  fn apply_failure_error(detail: &str, claimed_os: Option<&str>) -> String {
+  ///
+  /// When this launch already attempted the host-OS fallback and the engine
+  /// STILL reports its cross-OS refusal, the token is a dependency of the
+  /// apply itself: the error names that local dependency instead of a paid
+  /// plan, with the engine's own reason kept in the detail. Nothing is
+  /// softened — the engine's words travel in the detail.
+  fn apply_failure_error(detail: &str, claimed_os: Option<&str>, fallback_attempted: bool) -> String {
+    if fallback_attempted && Self::detail_is_cross_os_refusal(&Some(detail.to_string())) {
+      return crate::backend_error_with_detail(
+        "LOCAL_FEATURE_UNAVAILABLE",
+        &format!(
+          "the browser build declined to open this profile even with the host-OS fallback, \
+           because no Wayfern token is available (engine reason: {detail})"
+        ),
+      );
+    }
     if detail.contains("Cross-OS fingerprinting requires")
       || detail.contains("Cross-OS fingerprinting authorization failed")
       || detail.contains("a cross-OS claim requires")
@@ -1990,6 +2005,118 @@ impl WayfernManager {
     }
     wayfern_failure(detail, "WAYFERN_FINGERPRINT_APPLY_FAILED", claimed_os)
   }
+
+  /// Whether an apply refusal is the engine's cross-OS plan gate: exactly
+  /// the surface strings `apply_failure_error` maps to
+  /// `WAYFERN_LAUNCH_REQUIRES_PLAN`, so the reactive retry and the error
+  /// translation agree on what counts as one.
+  fn detail_is_cross_os_refusal(detail: &Option<String>) -> bool {
+    let Some(detail) = detail else {
+      return false;
+    };
+    detail.contains("Cross-OS fingerprinting requires")
+      || detail.contains("Cross-OS fingerprinting authorization failed")
+      || detail.contains("a cross-OS claim requires")
+      || detail.contains("\"WAYFERN_CROSS_OS_REQUIRES_PLAN\"")
+      || detail.contains("\"WAYFERN_LAUNCH_REQUIRES_PLAN\"")
+  }
+
+  /// The stored document rewritten, in memory, to one coherent device of
+  /// the host OS. `None` for a same-OS claim (nothing to coerce), an
+  /// unparsable stored document and an unsupported OS on either side: every
+  /// case where the engine's own answer governs.
+  ///
+  /// The stored profile keeps its claim on disk — the returned string is a
+  /// launch-time view, and the caller validates it through
+  /// `validate_identity_coherence` before anything sends it.
+  pub(crate) fn coerce_fingerprint_to_host_os(
+    fingerprint_json: &str,
+    profile_id: &str,
+    claimed_os: &str,
+    host_os: &str,
+    chrome_version: &str,
+  ) -> Option<String> {
+    let claimed = Self::normalize_os_name(claimed_os)?;
+    let host = Self::normalize_os_name(host_os)?;
+    if claimed == host {
+      return None;
+    }
+    let stored = Self::fingerprint_object(fingerprint_json)?;
+    let document = crate::local_fingerprint::coerce_document_to_host_os(
+      &stored,
+      profile_id,
+      host,
+      chrome_version,
+    )?;
+    serde_json::to_string(&serde_json::Value::Object(document)).ok()
+  }
+
+  /// Send one fingerprint payload to every page target. Returns whether any
+  /// target accepted it, and the last refusal when none did — the shape the
+  /// apply stage and the reactive retry both consume.
+  async fn apply_fingerprint_to_pages(
+    &self,
+    page_targets: &[CdpTarget],
+    payload: serde_json::Value,
+    profile_id: &uuid::Uuid,
+  ) -> (bool, Option<String>) {
+    let mut applied_ok = false;
+    let mut last_apply_error: Option<String> = None;
+    for target in page_targets {
+      if let Some(ws_url) = &target.websocket_debugger_url {
+        match self
+          .send_cdp_command(ws_url, "Wayfern.setFingerprint", payload.clone())
+          .await
+        {
+          Ok(_) => {
+            applied_ok = true;
+          }
+          Err(e) => {
+            log::warn!(
+              "Fingerprint apply to a page failed profile={} err=\"{e}\"",
+              profile_id
+            );
+            last_apply_error = Some(e.to_string());
+          }
+        }
+      }
+    }
+    (applied_ok, last_apply_error)
+  }
+
+  /// When the launch fallback already swapped the device's OS claim to this
+  /// machine's and the browser build STILL refuses to open it, the token is
+  /// a dependency of the launch itself: the error names that local
+  /// dependency instead of a paid plan, with the engine's own reason kept
+  /// in the detail. Any other error passes through untouched.
+  fn with_launch_fallback_error(
+    error: Box<dyn std::error::Error + Send + Sync>,
+    fallback_attempted: bool,
+    result: Option<&crate::wayfern_identity_storage::LaunchResult>,
+  ) -> Box<dyn std::error::Error + Send + Sync> {
+    if !fallback_attempted
+      || !(error
+        .to_string()
+        .contains("\"WAYFERN_LAUNCH_REQUIRES_PLAN\"")
+        || error
+          .to_string()
+          .contains("\"WAYFERN_CROSS_OS_REQUIRES_PLAN\""))
+    {
+      return error;
+    }
+    let engine_reason = result
+      .and_then(|result| result.reason.clone())
+      .unwrap_or_else(|| "the launch was refused".to_string());
+    crate::backend_error_with_detail(
+      "LOCAL_FEATURE_UNAVAILABLE",
+      &format!(
+        "the browser build declined to open this profile even with the host-OS fallback, \
+         because no Wayfern token is available (engine reason: {engine_reason})"
+      ),
+    )
+    .into()
+  }
+
 
   /// The launch file for this profile, given through `--wayfern-identity-file`.
   /// `None` for a stored device payload, no identity or no timezone.
@@ -3601,6 +3728,108 @@ impl WayfernManager {
       TOKEN_AT_LAUNCH.succeeded();
     }
 
+    // The launch fallback: a stored device that claims another OS is
+    // rewritten to claim this machine's, because the browser build refuses
+    // to apply a cross-OS document without a vendor token — measured on a
+    // Windows host (`docs/launch-gate-analysis.md` §4). Every field that
+    // marks an operating system changes — the UA/platform/client hints AND
+    // the renderer, fonts, voices, panel scale — through the one builder
+    // every stored document uses, and what says nothing about an OS is
+    // kept: the profile's own timezone, language, cores, memory, audio and
+    // canvas noise. The stored profile is untouched on disk, the UI is
+    // told through the launch-fallback event, and the strict build
+    // (`DONUT_STRICT_PLAN_CHECKS=1`) keeps the engine's own refusal instead.
+    let host_os = crate::profile::types::get_host_os();
+    let stored_claim = config
+      .fingerprint
+      .as_deref()
+      .and_then(Self::fingerprint_object);
+    let claimed_os = Self::claimed_operating_system(config, stored_claim.as_ref());
+    let fallback_active = config.fingerprint.is_some()
+      && claimed_os.is_some()
+      && claimed_os != Self::normalize_os_name(&host_os)
+      && wayfern_token.is_none()
+      && crate::cloud_auth::gate::allow_cross_os_launch_fallback();
+    let fallback_fingerprint = if fallback_active {
+      let claimed = claimed_os.unwrap_or_default();
+      match Self::coerce_fingerprint_to_host_os(
+        config.fingerprint.as_deref().unwrap_or_default(),
+        &profile.id.to_string(),
+        claimed,
+        &host_os,
+        &profile.version,
+      ) {
+        Some(coerced) => {
+          // The static half of the launch checks, before the engine is
+          // asked anything: the effective document must read as ONE device
+          // of the host OS. A document the validator rejects is never
+          // sent — the stored document goes instead and the engine's own
+          // answer governs, with the broken rules in the log.
+          let violations = Self::fingerprint_object(&coerced)
+            .map(|document| {
+              crate::local_fingerprint::validate_identity_coherence(
+                &serde_json::Value::Object(document),
+              )
+            })
+            .unwrap_or_default();
+          if violations.is_empty() {
+            log::info!(
+              "Launch fallback, device claims the host OS profile={} claimed={} host={}",
+              profile.id,
+              crate::log_redaction::Plain(claimed),
+              crate::log_redaction::Plain(&host_os)
+            );
+            let _ = crate::events::emit(
+              "profile-launch-fallback",
+              serde_json::json!({
+                "profileId": profile.id.to_string(),
+                "claimedOs": claimed,
+                "hostOs": host_os,
+                "incoherentFields": [],
+              }),
+            );
+            Some(coerced)
+          } else {
+            log::warn!(
+              "Launch fallback document is not one coherent device, stored device kept \
+               profile={} claimed={} host={} violations={}",
+              profile.id,
+              crate::log_redaction::Plain(claimed),
+              crate::log_redaction::Plain(&host_os),
+              violations.join("; ")
+            );
+            None
+          }
+        }
+        None => {
+          // The stored JSON did not parse or the host has no device shape;
+          // launch on the stored document and let the engine's own answer
+          // govern.
+          log::warn!(
+            "Launch fallback unavailable, stored device unchanged profile={}",
+            profile.id
+          );
+          None
+        }
+      }
+    } else {
+      None
+    };
+    // The view of the config this launch presents: the stored one, with the
+    // OS claim swapped when the fallback ran. The stored profile on disk
+    // keeps its own claim — `config` below stays the original everywhere a
+    // value is read back or saved.
+    let launch_config_view = match &fallback_fingerprint {
+      Some(coerced) => {
+        let mut view = config.clone();
+        view.fingerprint = Some(coerced.clone());
+        view.os = Some(host_os.clone());
+        view
+      }
+      None => config.clone(),
+    };
+    let mut fallback_attempted = fallback_fingerprint.is_some();
+
     // The refusal only guards a signed-in account whose token fetch failed:
     // there the engine would drop the identity edits and the person deserves
     // the error. The unlock build has no session and can never mint a token,
@@ -3664,9 +3893,13 @@ impl WayfernManager {
           .as_ref()
           .and_then(|document| document.as_object().cloned())
           .unwrap_or_default();
+        // The launch file carries the view this launch presents: with the
+        // fallback active, the OS claim and the device document it holds
+        // are the host's, so the browser build reads one coherent claim
+        // whatever stage it judges.
         document.extend(crate::wayfern_identity_storage::launch_document_keys(
           profile,
-          config,
+          &launch_config_view,
           result_file,
           account_known,
         ));
@@ -3798,7 +4031,11 @@ impl WayfernManager {
         if install_incomplete(launch_result.as_ref()) {
           reinstall(app_handle, &profile.version);
         }
-        return Err(Self::with_refused_claim(e, launch_result.as_ref()));
+        return Err(Self::with_launch_fallback_error(
+          Self::with_refused_claim(e, launch_result.as_ref()),
+          fallback_attempted,
+          launch_result.as_ref(),
+        ));
       }
     };
     drop(child);
@@ -3981,18 +4218,28 @@ impl WayfernManager {
           kill_browser_process(pid);
         }
         return Err(
-          Self::apply_failure_error(&detail, Self::claimed_operating_system(config, None)).into(),
+          Self::apply_failure_error(
+            &detail,
+            Self::claimed_operating_system(config, None),
+            // An identity profile has no local device document to swap: the
+            // fallback does not run for it, so its refusal stays as it is.
+            false,
+          )
+          .into(),
         );
       }
     } else if let Some(fingerprint_json) = &config.fingerprint {
-      Self::warn_on_screen_over_host(fingerprint_json, profile, app_handle);
+      // The device this launch presents: the coerced host-OS document when
+      // the fallback ran, the stored one otherwise.
+      let effective_fingerprint = fallback_fingerprint.as_deref().unwrap_or(fingerprint_json);
+      Self::warn_on_screen_over_host(effective_fingerprint, profile, app_handle);
 
       // Both stored shapes, the bare object and the legacy
       // `{"fingerprint": {...}}` wrapper, are resolved by the same accessor the
       // consistency gate reads, and nothing is defaulted in. A profile that
       // declares no timezone is launched with none, which is exactly what the
       // gate reports to the user.
-      let fingerprint_for_cdp = Self::launch_fingerprint_payload(fingerprint_json)?;
+      let fingerprint_for_cdp = Self::launch_fingerprint_payload(effective_fingerprint)?;
 
       // Pass the account token when there is one.
       let wayfern_token = crate::cloud_auth::CLOUD_AUTH.get_wayfern_token().await;
@@ -4011,25 +4258,85 @@ impl WayfernManager {
       // window opens on an unmanaged device while every surface in the app
       // still shows the profile's stored one. Track it so the launch can fail
       // instead of reporting success.
-      let mut applied_ok = false;
-      let mut last_apply_error: Option<String> = None;
+      let (mut applied_ok, mut last_apply_error) = self
+        .apply_fingerprint_to_pages(&page_targets, apply_params.clone(), &profile.id)
+        .await;
 
-      for target in &page_targets {
-        if let Some(ws_url) = &target.websocket_debugger_url {
-          match self
-            .send_cdp_command(ws_url, "Wayfern.setFingerprint", apply_params.clone())
-            .await
-          {
-            Ok(_) => {
-              applied_ok = true;
-            }
-            Err(e) => {
-              log::warn!(
-                "Fingerprint apply to a page failed profile={} err=\"{e}\"",
-                profile.id
+      // The reactive retry: the engine still reports its cross-OS refusal
+      // and no coerced payload has flown this launch — derive the claim
+      // from the document the engine judged (config.os can be absent or
+      // name something else), coerce once, and try again. A refusal after
+      // this retry fails the launch; it is never retried away.
+      if !applied_ok
+        && fallback_fingerprint.is_none()
+        && wayfern_token.is_none()
+        && crate::cloud_auth::gate::allow_cross_os_launch_fallback()
+        && Self::detail_is_cross_os_refusal(&last_apply_error)
+      {
+        let payload_claim = Self::claimed_operating_system(config, Some(&stored));
+        let retry = payload_claim
+          .filter(|claim| Some(*claim) != Self::normalize_os_name(&host_os))
+          .and_then(|claim| {
+            Self::coerce_fingerprint_to_host_os(
+              effective_fingerprint,
+              &profile.id.to_string(),
+              claim,
+              &host_os,
+              &profile.version,
+            )
+          });
+        match retry {
+          Some(coerced) => {
+            let violations = Self::fingerprint_object(&coerced)
+              .map(|document| {
+                crate::local_fingerprint::validate_identity_coherence(
+                  &serde_json::Value::Object(document),
+                )
+              })
+              .unwrap_or_default();
+            if violations.is_empty() {
+              log::info!(
+                "Reactive launch fallback after a cross-OS refusal profile={} claimed={:?} host={}",
+                profile.id,
+                payload_claim,
+                crate::log_redaction::Plain(&host_os)
               );
-              last_apply_error = Some(e.to_string());
+              let _ = crate::events::emit(
+                "profile-launch-fallback",
+                serde_json::json!({
+                  "profileId": profile.id.to_string(),
+                  "claimedOs": payload_claim.unwrap_or_default(),
+                  "hostOs": host_os,
+                  "incoherentFields": [],
+                }),
+              );
+              let mut retry_params = Self::launch_fingerprint_payload(&coerced)?;
+              if let Some(obj) = retry_params.as_object_mut() {
+                // The retry carries the same token situation as the first
+                // attempt: none. The engine's refusal named the missing
+                // plan; the coerced claim answers it.
+                obj.remove("wayfernToken");
+              }
+              let (retry_ok, retry_error) = self
+                .apply_fingerprint_to_pages(&page_targets, retry_params, &profile.id)
+                .await;
+              applied_ok = retry_ok;
+              last_apply_error = retry_error.or(last_apply_error);
+              fallback_attempted = true;
+            } else {
+              log::warn!(
+                "Reactive fallback document is not one coherent device, not retried \
+                 profile={} violations={}",
+                profile.id,
+                violations.join("; ")
+              );
             }
+          }
+          None => {
+            log::warn!(
+              "Reactive fallback unavailable, refusal stands profile={}",
+              profile.id
+            );
           }
         }
       }
@@ -4052,6 +4359,7 @@ impl WayfernManager {
           Self::apply_failure_error(
             &detail,
             Self::claimed_operating_system(config, Some(&stored)),
+            fallback_attempted,
           )
           .into(),
         );
@@ -6490,20 +6798,186 @@ mod tests {
 
   #[test]
   fn a_refused_apply_is_translated_to_a_code_the_frontend_knows() {
+    // The apply-stage cross-OS refusal is the launch-stage vendor gate, so
+    // it carries its own code (`WAYFERN_LAUNCH_REQUIRES_PLAN`, the mapping
+    // `fix: launch plan error code` moved here).
     let cross_os = WayfernManager::apply_failure_error(
       "CDP error: Cross-OS fingerprinting requires",
       Some("macos"),
+      false,
     );
-    assert!(cross_os.contains("WAYFERN_CROSS_OS_REQUIRES_PLAN"));
+    assert!(cross_os.contains("WAYFERN_LAUNCH_REQUIRES_PLAN"));
     assert!(cross_os.contains("macos"));
 
-    let quota = WayfernManager::apply_failure_error("CDP error: generation limit reached", None);
+    let quota = WayfernManager::apply_failure_error(
+      "CDP error: generation limit reached",
+      None,
+      false,
+    );
     assert!(quota.contains("WAYFERN_GENERATION_LIMIT_REACHED"));
 
     // Anything else keeps the raw text for support, under the generic code.
-    let other = WayfernManager::apply_failure_error("CDP error: No response received", None);
+    let other = WayfernManager::apply_failure_error(
+      "CDP error: No response received",
+      None,
+      false,
+    );
     assert!(other.contains("WAYFERN_FINGERPRINT_APPLY_FAILED"));
     assert!(other.contains("No response received"));
+  }
+
+  #[test]
+  fn a_refusal_after_the_fallback_names_the_local_dependency() {
+    // The engine refused a payload this launch already coerced to the host
+    // OS: the missing token is a dependency of the apply itself, so the
+    // error says that and keeps the engine's own reason in the detail.
+    let refused = WayfernManager::apply_failure_error(
+      "CDP error: Cross-OS fingerprinting requires",
+      Some("macos"),
+      true,
+    );
+    assert!(refused.contains("LOCAL_FEATURE_UNAVAILABLE"));
+    assert!(refused.contains("host-OS fallback"));
+    assert!(refused.contains("Cross-OS fingerprinting requires"));
+
+    // A non-cross-OS failure after a fallback attempt keeps its own code:
+    // the fallback has nothing to do with it.
+    let quota = WayfernManager::apply_failure_error(
+      "CDP error: generation limit reached",
+      None,
+      true,
+    );
+    assert!(quota.contains("WAYFERN_GENERATION_LIMIT_REACHED"));
+  }
+
+  #[test]
+  fn the_cross_os_refusal_matcher_agrees_with_the_error_map() {
+    // Exactly the details `apply_failure_error` maps to the launch-stage
+    // plan code, plus the coded forms the launch result carries, are the
+    // refusals the reactive retry answers.
+    for detail in [
+      "CDP error: Cross-OS fingerprinting requires",
+      "CDP error: Cross-OS fingerprinting authorization failed",
+      "CDP error: a cross-OS claim requires",
+      "{\"code\":\"WAYFERN_CROSS_OS_REQUIRES_PLAN\"}",
+      "{\"code\":\"WAYFERN_LAUNCH_REQUIRES_PLAN\"}",
+    ] {
+      assert!(
+        WayfernManager::detail_is_cross_os_refusal(&Some(detail.to_string())),
+        "{detail} is a cross-OS refusal"
+      );
+    }
+    for detail in [
+      "CDP error: generation limit reached",
+      "CDP error: No response received",
+      "the browser exposed no page target to apply it to",
+    ] {
+      assert!(
+        !WayfernManager::detail_is_cross_os_refusal(&Some(detail.to_string())),
+        "{detail} is not a cross-OS refusal"
+      );
+    }
+    assert!(!WayfernManager::detail_is_cross_os_refusal(&None));
+  }
+
+  #[test]
+  fn the_coerced_payload_is_one_coherent_host_device() {
+    // The same shape the launch path feeds `coerce_fingerprint_to_host_os`:
+    // a locally synthesized document that claims one OS, stored with the
+    // profile's location, then coerced onto this machine's OS. Whatever the
+    // host is, the result reads as ONE device of that host and keeps the
+    // profile's own timezone, language and canvas seed.
+    let host = crate::profile::types::get_host_os();
+    let claimed = match host.as_str() {
+      "windows" => "macos",
+      _ => "windows",
+    };
+    let stored = crate::local_fingerprint::synthesize(
+      "profile-5",
+      claimed,
+      "158.0.8127.39",
+      None,
+      None,
+    )
+    .unwrap();
+    // The location keys `synthesize_local_fingerprint` writes.
+    let stored_with_geo = {
+      let mut object = stored.as_object().unwrap().clone();
+      object.insert("timezone".to_string(), json!("Europe/Paris"));
+      object.insert("timezoneOffset".to_string(), json!(-120));
+      object.insert("language".to_string(), json!("fr-FR"));
+      object.insert("languages".to_string(), json!(["fr-FR", "fr"]));
+      object.insert("latitude".to_string(), json!(48.8566));
+      object.insert("longitude".to_string(), json!(2.3522));
+      serde_json::Value::Object(object).to_string()
+    };
+    let coerced = WayfernManager::coerce_fingerprint_to_host_os(
+      &stored_with_geo,
+      "profile-5",
+      claimed,
+      &host,
+      "158.0.8127.39",
+    )
+    .expect("a stored cross-OS document coerces onto the host");
+    let document = WayfernManager::fingerprint_object(&coerced).unwrap();
+    let violations = crate::local_fingerprint::validate_identity_coherence(
+      &serde_json::Value::Object(document.clone()),
+    );
+    assert!(
+      violations.is_empty(),
+      "the coerced document breaks {}",
+      violations.join("; ")
+    );
+    // The claim moved to the host.
+    let coerced_family = WayfernManager::os_from_platform(
+      document.get("platform").and_then(|v| v.as_str()).unwrap_or_default(),
+    );
+    assert_eq!(
+      coerced_family,
+      Some(host.as_str()),
+      "the coerced document claims the host OS"
+    );
+    // What says nothing about an OS survived.
+    for (key, expected) in [
+      ("timezone", json!("Europe/Paris")),
+      ("timezoneOffset", json!(-120)),
+      ("language", json!("fr-FR")),
+      ("languages", json!(["fr-FR", "fr"])),
+      ("latitude", json!(48.8566)),
+      ("longitude", json!(2.3522)),
+    ] {
+      assert_eq!(document.get(key), Some(&expected), "{key} survives the fallback");
+    }
+    let original_seed = stored.get("canvasNoiseSeed");
+    assert_eq!(
+      document.get("canvasNoiseSeed"),
+      original_seed,
+      "the profile's own canvas noise seed survives the fallback"
+    );
+    // Same-OS and unknown claims are not coerced: the engine's answer
+    // governs.
+    assert_eq!(
+      WayfernManager::coerce_fingerprint_to_host_os(
+        &stored_with_geo,
+        "profile-5",
+        &host,
+        &host,
+        "158.0.8127.39",
+      ),
+      None,
+      "a same-OS claim needs no fallback"
+    );
+    assert_eq!(
+      WayfernManager::coerce_fingerprint_to_host_os(
+        "not json",
+        "profile-5",
+        claimed,
+        &host,
+        "158.0.8127.39",
+      ),
+      None,
+      "an unparsable stored document is not coerced"
+    );
   }
 
   fn cdp(code: i64, message: &str) -> String {
