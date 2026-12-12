@@ -208,3 +208,112 @@ tooltip; two new keys land in all 11 locale files and
   only destroy real device claims. The reactive failure surface is kept.
 - `Math`/audio engine-global noise cannot be fixed from the profile
   document; it is disclosed (WI 4) as the vendor-boundary limitation it is.
+
+---
+
+# Build 8 — Pre-Edit Technical Analysis
+
+Written before any code edit of Build 8, per the same workflow. Base tree:
+`main` with the Build 7 series applied (`11d8e03`). Line numbers refer to
+this tree.
+
+## 1. What the Profile 5 failure changes
+
+Build 7's launch analysis (§1.3 above) rested on one reading of the
+surface evidence: `Wayfern.setFingerprint` applies cross-OS documents, and
+the vendor's OS gate sits on `Wayfern.createIdentity` only. Build 7
+therefore removed every launch-time rewrite and shipped the verbatim-apply
+launch path. The Windows-host measurement that motivated Build 8 falsifies
+that reading:
+
+- A locally synthesized `macOS` profile (`Profile 5`) launched on the
+  Windows 10 host, `CLOUD_ENABLED = false`, no `wayfernToken`, fails at
+  the apply stage with the engine's own cross-OS refusal — the frontend
+  sentence for `WAYFERN_LAUNCH_REQUIRES_PLAN`
+  (`apply_failure_error`, `wayfern_manager.rs:1981`).
+- Earlier, the same class of profile only opened under Build 6 because
+  `coerce_fingerprint_to_host_os` rewrote the launch payload to the host
+  OS before the apply. Removing the rewrite exposed the gate, it did not
+  remove it.
+
+So the launch chain in the Build 7 tree is: stored macOS document →
+`launch_fingerprint_payload` (`wayfern_manager.rs:1766`, parse + unwrap +
+denormalize — identity for these documents) → `Wayfern.setFingerprint`
+verbatim (`wayfern_manager.rs:4020`) → engine refuses → browser killed →
+`apply_failure_error` (`wayfern_manager.rs:4052`) → the user-visible
+refusal. The launch identity file, when a result file exists, carries the
+same claim one stage earlier: `launch_document_keys` embeds
+`stored_fields(config)` — the raw fingerprint and `config.os`
+(`wayfern_identity_storage.rs:101-113`) — so the engine can judge the OS
+from the file too.
+
+## 2. Root cause
+
+The engine enforces `operatingSystem == host OS` on every fingerprint
+application while the session carries no `wayfernToken`. Locally
+synthesized cross-OS documents are internally coherent and stored fine
+(creation, generation and validation all pass — Build 7's work held); the
+stored claim simply cannot be applied on this machine offline. No edit to
+the stored document's content short of changing its OS claim can change
+that: the gate reads the claim itself.
+
+## 3. Chosen path — disclosed, in-memory, per-profile host-OS fallback
+
+1. **Gate flag** (`cloud_auth::gate`): `allow_cross_os_launch_fallback()`
+   — the default in this build is to allow the fallback (without it, every
+   cross-OS profile is unlaunchable offline), and
+   `DONUT_STRICT_PLAN_CHECKS=1` turns it off so the engine's own refusal
+   governs again. The flag and its default live in the gate module per the
+   standing rule.
+2. **Coercion** (`local_fingerprint::coerce_document_to_host_os`): the
+   pure half. It rebuilds every OS-marked field from the **host**
+   descriptor — UA, platform, client-hint platform version, `brand`/
+   `brandVersion`, the Build 7 three-entry `brands` + `fullVersionList`
+   (through `brand_lists`), `model`, `maxTouchPoints`, `vendor`,
+   `productSub`, `pdfViewerEnabled`, GPU vendor/renderer and both
+   parameter blobs, fonts, voices — and carries over what says nothing
+   about an OS: the stored screen when it is desktop-plausible (>= 1280x720,
+   aspect <= 2) with its DPR coerced into the desktop set, CPU cores when
+   in range, `deviceMemory` clamped into the Web API set, the audio
+   fields, the 32-hex `canvasNoiseSeed`, the media-preference and
+   connection keys, the geo/locale keys (`timezone`, `timezoneOffset`,
+   `language`, `languages`, `latitude`, `longitude`) and every stored key
+   the rebuilt document does not carry. The host GPU row comes from the
+   profile's own seed (`device_for(host_os, profile_id)`), so two profiles
+   coerced onto one host keep distinct devices. The rebuilt document runs
+   through `validate_identity_coherence` in the launch path; a document
+   that fails is never sent — the stored document goes instead and the
+   engine's refusal governs, with the violations in the log.
+3. **Wiring** (`launch_wayfern`): proactive coercion before the identity
+   file is written — no token, claimed OS != host, gate allows — and the
+   coerced fingerprint plus host OS form the launch config view passed to
+   `launch_document_keys`, so the launch file and the CDP payload read one
+   claim. The stored profile and every read-back/save path keep the
+   original `config`. In the apply branch, a reactive retry runs when the
+   engine still reports its cross-OS refusal and this launch has not
+   coerced yet (strict builds off, unparseable documents, unknown
+   claims): coerce once, re-apply, and only then fail. A refusal after a
+   fallback attempt maps through the Build 6 semantics:
+   `apply_failure_error(.., fallback_attempted = true)` →
+   `LOCAL_FEATURE_UNAVAILABLE` with the engine reason — no faked success,
+   no softened failure.
+4. **Disclosure**: the launch emits `profile-launch-fallback`
+   (`profileId`, `claimedOs`, `hostOs`, `incoherentFields`) whenever a
+   coerced payload is used; the frontend toast key
+   `backendErrors.launchFallbackNotice` returns in all 11 locales with the
+   OS display names, and Build 7's persistent cross-OS badge stays
+   untouched in the profile list.
+5. **Tests**: the coercion x validator matrix (macos/linux/android/ios
+   sources onto windows/linux/macos hosts), trait preservation (seed,
+   audio, geo, screen, cores, memory), per-profile distinctness on one
+   host, mobile-to-desktop mark erasure (`model`, `maxTouchPoints`),
+   the gate switch and the fallback-aware apply-failure translation.
+
+## 4. What is deliberately not done
+
+- No vendor binary change, no shim, no token/plan fakery, no new network
+  calls, no auto-updater touch, no blanket log-level changes. The stored
+  profile on disk keeps its claimed OS; only the runtime launch payload is
+  coerced, and every coercion is disclosed to the user.
+- The engine-global Math/audio layer is untouched and stays documented
+  (`launch-gate-analysis.md` §2, `global-noise.json`).
