@@ -2735,6 +2735,7 @@
     "wayfernGenerationLimitReached": "一時的なフィンガープリント生成上限に達しました。しばらくしてから再度お試しください。",
     "wayfernCrossOsRequiresPlan": "このプロファイルは {{detail}} として動作し、このコンピューターでは別のオペレーティングシステムが動作しています。ここで開くには Pro または Team プランが必要です。",
     "wayfernLaunchRequiresPlan": "このプロファイルは {{detail}} として動作し、そのデバイスはこのコンピューター上で作成されました。ブラウザービルドは依然として、有効な Wayfern プラン（wayfernToken）がない別の OS 用プロファイルの起動を拒否するため、起動を中止しました。",
+    "launchFallbackNotice": "このプロファイルは {{claimed}} を名乗ります。ブラウザーのプランがないため、今回のデバイスは {{host}} として動作しました。OS の同一性・GPU・画面・フォント・音声は {{host}} に合わせて差し替えられ、プロファイル固有のタイムゾーン・言語・コア数・メモリ・ノイズシードは維持されています。",
     "localFeatureUnavailable": "この機能はこのマシンでは実行できません: {{detail}}。",
     "wayfernCrossOsPrimaryDevice": "このプロファイルは {{detail}} として動作します。別のオペレーティングシステムのプロファイルは、プライマリデバイスでのみ実行できます。ほかのコンピューターで Donut Browser からサインアウトしてから、もう一度お試しください。",
     "wayfernIdentityRefused": "ブラウザーがこのプロファイルを開けなかったため、終了しました。{{detail}}",

@@ -2735,6 +2735,7 @@
     "wayfernGenerationLimitReached": "Geçici parmak izi oluşturma sınırına ulaşıldı. Daha sonra tekrar deneyin.",
     "wayfernCrossOsRequiresPlan": "Bu profil {{detail}} olarak çalışıyor ve bu bilgisayarda başka bir işletim sistemi var. Burada açmak için Pro veya Team planı gerekir.",
     "wayfernLaunchRequiresPlan": "Bu profil {{detail}} olarak çalışıyor ve cihazı bu bilgisayarda oluşturuldu. Tarayıcı yapısı, etkin bir Wayfern planı (bir wayfernToken) olmadan başka bir işletim sistemine ait profil açmayı hâlâ reddediyor, bu yüzden başlatma durduruldu.",
+    "launchFallbackNotice": "Bu profil {{claimed}} olduğunu bildiriyor. Tarayıcı planı olmadan cihazı bu kez {{host}} olarak çalıştı; OS kimliği, GPU, ekran, yazı tipleri ve sesler {{host}} ile eşleşecek şekilde değiştirildi, profilin kendi saat dilimi, dili, çekirdekleri, belleği ve gürültü tohumları korundu.",
     "localFeatureUnavailable": "Bu özellik bu makinede çalıştırılamıyor: {{detail}}.",
     "wayfernCrossOsPrimaryDevice": "Bu profil {{detail}} olarak çalışıyor. Başka bir işletim sistemi için olan profiller yalnızca birincil cihazınızda çalışır. Diğer bilgisayarlarınızda Donut Browser oturumunu kapatın, ardından yeniden deneyin.",
     "wayfernIdentityRefused": "Tarayıcı bu profili açamadı ve kapatıldı. {{detail}}",

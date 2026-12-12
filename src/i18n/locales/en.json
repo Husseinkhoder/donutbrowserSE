@@ -2735,6 +2735,7 @@
     "wayfernGenerationLimitReached": "Temporary fingerprint generation limit reached. Try again later.",
     "wayfernCrossOsRequiresPlan": "This profile runs as {{detail}}, and this computer runs another operating system. Opening it here needs a Pro or Team plan.",
     "wayfernLaunchRequiresPlan": "This profile runs as {{detail}}, and its device was built on this computer. The browser build still refuses to open a profile for another operating system without an active Wayfern plan (a wayfernToken), so the launch was stopped.",
+    "launchFallbackNotice": "This profile claims {{claimed}}. Without the browser's plan, its device ran as {{host}} this time; the OS identity, GPU, screen, fonts and voices were swapped to match {{host}}, while the profile's own timezone, language, cores, memory and noise seeds were kept.",
     "localFeatureUnavailable": "This feature cannot run on this machine: {{detail}}.",
     "wayfernCrossOsPrimaryDevice": "This profile runs as {{detail}}. Profiles for another operating system run only on your primary device. Sign out of Donut Browser on your other computers, then try again.",
     "wayfernIdentityRefused": "The browser could not open this profile and was closed. {{detail}}",

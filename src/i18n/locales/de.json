@@ -2735,6 +2735,7 @@
     "wayfernGenerationLimitReached": "Vorübergehendes Limit für die Fingerprint-Erzeugung erreicht. Versuchen Sie es später erneut.",
     "wayfernCrossOsRequiresPlan": "Dieses Profil läuft als {{detail}}, und dieser Computer nutzt ein anderes Betriebssystem. Um es hier zu öffnen, ist ein Pro- oder Team-Tarif nötig.",
     "wayfernLaunchRequiresPlan": "Dieses Profil läuft als {{detail}}, und sein Gerät wurde auf diesem Computer erstellt. Der Browser-Build verweigert weiterhin das Öffnen eines Profils für ein anderes Betriebssystem ohne aktiven Wayfern-Tarif (ein wayfernToken). Der Start wurde daher abgebrochen.",
+    "launchFallbackNotice": "Dieses Profil gibt sich als {{claimed}} aus. Ohne den Tarif des Browsers lief sein Gerät diesmal als {{host}}; OS-Identität, GPU, Bildschirm, Schriftarten und Stimmen wurden an {{host}} angepasst, während Zeitzone, Sprache, Kerne, Arbeitsspeicher und Rausch-Seeds des Profils erhalten blieben.",
     "localFeatureUnavailable": "Diese Funktion kann auf diesem Rechner nicht ausgeführt werden: {{detail}}.",
     "wayfernCrossOsPrimaryDevice": "Dieses Profil läuft als {{detail}}. Profile für ein anderes Betriebssystem laufen nur auf Ihrem Hauptgerät. Melden Sie sich auf Ihren anderen Computern von Donut Browser ab und versuchen Sie es dann erneut.",
     "wayfernIdentityRefused": "Der Browser konnte dieses Profil nicht öffnen und wurde geschlossen. {{detail}}",

@@ -2,12 +2,27 @@ import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { showToast } from "@/lib/toast-utils";
+import { getOSDisplayName } from "@/lib/browser-utils";
 import type { BrowserProfile } from "@/types";
 
 /** Something a launch will not do, said while the launch goes on. */
 interface LaunchNotice {
   profile_id: string;
   code: string;
+}
+
+/**
+ * The launch-time host-OS fallback: the profile's device document claims
+ * another OS than this machine, and without a Wayfern token the browser
+ * build only opens a coherent device of the host OS, so this launch ran
+ * the coerced one. The stored profile keeps its claim — the persistent
+ * cross-OS badge in the profile list marks it; this toast explains the
+ * one launch that ran under the host shape.
+ */
+interface LaunchFallback {
+  profileId: string;
+  claimedOs: string;
+  hostOs: string;
 }
 
 /**
@@ -36,9 +51,26 @@ export function useLaunchNotices(profiles: readonly BrowserProfile[]) {
         description: translate("launchNotice.fingerprintEditsNeedPro"),
       });
     });
+    const unlistenFallback = listen<LaunchFallback>(
+      "profile-launch-fallback",
+      (event) => {
+        if (disposed) return;
+        const { profileId, claimedOs, hostOs } = event.payload;
+        const { t: translate } = latest.current;
+        showToast({
+          type: "info",
+          id: `launch-fallback-${profileId}`,
+          title: translate("backendErrors.launchFallbackNotice", {
+            claimed: getOSDisplayName(claimedOs),
+            host: getOSDisplayName(hostOs),
+          }),
+        });
+      },
+    );
     return () => {
       disposed = true;
       void unlisten.then((stop) => stop());
+      void unlistenFallback.then((stop) => stop());
     };
   }, []);
 }

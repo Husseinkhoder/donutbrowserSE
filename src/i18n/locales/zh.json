@@ -2735,6 +2735,7 @@
     "wayfernGenerationLimitReached": "已达到临时指纹生成上限。稍后再试。",
     "wayfernCrossOsRequiresPlan": "此配置文件以 {{detail}} 身份运行，而这台电脑使用其他操作系统。要在此处打开，需要 Pro 或 Team 套餐。",
     "wayfernLaunchRequiresPlan": "此配置文件以 {{detail}} 身份运行，其设备是在这台电脑上本地生成的。浏览器程序仍会拒绝在没有有效 Wayfern 套餐（wayfernToken）的情况下打开其他操作系统的配置文件，因此本次启动已停止。",
+    "launchFallbackNotice": "此配置文件声明为 {{claimed}}。没有浏览器套餐时，其设备本次以 {{host}} 身份运行；操作系统标识、GPU、屏幕、字体与语音已替换为 {{host}} 的对应值，而配置文件自身的时区、语言、核心数、内存与噪声种子保持不变。",
     "localFeatureUnavailable": "此功能无法在这台机器上运行：{{detail}}。",
     "wayfernCrossOsPrimaryDevice": "此配置文件以 {{detail}} 身份运行。其他操作系统的配置文件只能在您的主设备上运行。在其他电脑上退出 Donut Browser 登录，然后重试。",
     "wayfernIdentityRefused": "浏览器无法打开此配置文件，因此已被关闭。{{detail}}",

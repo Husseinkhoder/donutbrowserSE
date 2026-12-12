@@ -2754,6 +2754,7 @@
     "wayfernGenerationLimitReached": "Limite temporário de geração de impressões digitais atingido. Tente novamente mais tarde.",
     "wayfernCrossOsRequiresPlan": "Este perfil é executado como {{detail}} e este computador usa outro sistema operativo. Para o abrir aqui, é necessário um plano Pro ou Team.",
     "wayfernLaunchRequiresPlan": "Este perfil é executado como {{detail}} e o seu dispositivo foi criado neste computador. A compilação do navegador continua a recusar abrir um perfil de outro sistema operativo sem um plano Wayfern ativo (um wayfernToken), pelo que o arranque foi interrompido.",
+    "launchFallbackNotice": "Este perfil declara-se como {{claimed}}. Sem o plano do navegador, o dispositivo correu como {{host}} desta vez; a identidade do SO, a GPU, o ecrã, os tipos de letra e as vozes foram trocados para corresponderem a {{host}}, mantendo-se o fuso horário, o idioma, os núcleos, a memória e as sementes de ruído do perfil.",
     "localFeatureUnavailable": "Esta funcionalidade não pode ser executada nesta máquina: {{detail}}.",
     "wayfernCrossOsPrimaryDevice": "Este perfil é executado como {{detail}}. Os perfis de outro sistema operativo só funcionam no seu dispositivo principal. Saia do Donut Browser nos seus outros computadores e tente novamente.",
     "wayfernIdentityRefused": "O navegador não conseguiu abrir este perfil e foi fechado. {{detail}}",

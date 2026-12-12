@@ -2754,6 +2754,7 @@
     "wayfernGenerationLimitReached": "Limite temporaire de génération d'empreintes atteinte. Réessayez plus tard.",
     "wayfernCrossOsRequiresPlan": "Ce profil s'exécute en tant que {{detail}}, et cet ordinateur utilise un autre système d'exploitation. Pour l'ouvrir ici, il faut une formule Pro ou Team.",
     "wayfernLaunchRequiresPlan": "Ce profil s'exécute en tant que {{detail}} et son appareil a été créé sur cet ordinateur. La version du navigateur refuse toujours d'ouvrir un profil pour un autre système d'exploitation sans une formule Wayfern active (un wayfernToken). Le lancement a donc été arrêté.",
+    "launchFallbackNotice": "Ce profil se déclare comme {{claimed}}. Sans la formule du navigateur, son appareil a fonctionné en {{host}} cette fois ; l'identité de l'OS, le GPU, l'écran, les polices et les voix ont été remplacés pour correspondre à {{host}}, tandis que le fuseau horaire, la langue, les cœurs, la mémoire et les graines de bruit du profil ont été conservés.",
     "localFeatureUnavailable": "Cette fonctionnalité ne peut pas s'exécuter sur cette machine : {{detail}}.",
     "wayfernCrossOsPrimaryDevice": "Ce profil s'exécute en tant que {{detail}}. Les profils d'un autre système d'exploitation ne fonctionnent que sur votre appareil principal. Déconnectez-vous de Donut Browser sur vos autres ordinateurs, puis réessayez.",
     "wayfernIdentityRefused": "Le navigateur n'a pas pu ouvrir ce profil et a été fermé. {{detail}}",

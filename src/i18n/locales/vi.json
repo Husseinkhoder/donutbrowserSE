@@ -2735,6 +2735,7 @@
     "wayfernGenerationLimitReached": "Đã đạt giới hạn tạm thời về tạo dấu vân tay. Thử lại sau.",
     "wayfernCrossOsRequiresPlan": "Hồ sơ này chạy dưới dạng {{detail}}, còn máy tính này dùng hệ điều hành khác. Để mở hồ sơ ở đây, bạn cần gói Pro hoặc Team.",
     "wayfernLaunchRequiresPlan": "Hồ sơ này chạy dưới dạng {{detail}} và thiết bị của nó được tạo trên máy tính này. Bản dựng trình duyệt vẫn từ chối mở hồ sơ cho hệ điều hành khác nếu không có gói Wayfern đang hoạt động (một wayfernToken), nên việc khởi động đã bị dừng.",
+    "launchFallbackNotice": "Hồ sơ này tuyên bố là {{claimed}}. Không có gói của trình duyệt, thiết bị của nó lần này chạy như {{host}}; nhận diện hệ điều hành, GPU, màn hình, phông chữ và giọng nói được thay để khớp với {{host}}, trong khi múi giờ, ngôn ngữ, nhân, bộ nhớ và hạt nhiễu riêng của hồ sơ được giữ nguyên.",
     "localFeatureUnavailable": "Tính năng này không thể chạy trên máy này: {{detail}}.",
     "wayfernCrossOsPrimaryDevice": "Hồ sơ này chạy dưới dạng {{detail}}. Hồ sơ cho hệ điều hành khác chỉ chạy trên thiết bị chính của bạn. Hãy đăng xuất Donut Browser trên các máy tính khác, rồi thử lại.",
     "wayfernIdentityRefused": "Trình duyệt không mở được hồ sơ này nên đã bị đóng. {{detail}}",
