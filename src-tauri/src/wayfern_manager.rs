@@ -2980,7 +2980,7 @@ impl WayfernManager {
     // The local path returns before any browser starts: the device document
     // is synthesized here, and the launch applies it as a payload.
     if use_local {
-      return Self::synthesize_local_fingerprint(profile, config, os, exit_location.as_ref()).await;
+      return self.synthesize_local_fingerprint(profile, config, os, exit_location.as_ref()).await;
     }
 
     let session = match take_screen_helper(&profile.version).await {
@@ -3105,7 +3105,7 @@ impl WayfernManager {
             "Cross-OS device synthesized locally after a plan refusal profile={}",
             profile.id
           );
-          return Self::synthesize_local_fingerprint(profile, config, os, exit_location.as_ref())
+          return self.synthesize_local_fingerprint(profile, config, os, exit_location.as_ref())
             .await
             .map_err(|e| e.into());
         }

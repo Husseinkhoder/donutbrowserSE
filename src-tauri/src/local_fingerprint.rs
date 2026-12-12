@@ -507,7 +507,7 @@ fn device_for(os: &str, seed: &str) -> Option<Device> {
       let (gpu, device_id, cores, family, platform_version) =
         *pick(seed, 1, &WINDOWS_VARIANTS);
       let label = family.label();
-      let ((screen_w, screen_h), dpr) = *pick(seed, 7, &WINDOWS_SCREENS);
+      let (screen_w, screen_h, dpr) = *pick(seed, 7, &WINDOWS_SCREENS);
       Some(Device {
         ua_os_token: "Windows NT 10.0; Win64; x64".to_string(),
         mobile_ua: false,
@@ -674,7 +674,7 @@ fn window_size(device: &Device, claimed: (u32, u32)) -> (u32, u32) {
     return claimed;
   }
   let width = claimed.0.min(1440);
-  let avail = claimed.1.saturating_sub(taskbar_height(device));
+  let avail = claimed.1.saturating_sub(taskbar_height(&device));
   let height = avail.min(900).max(600.min(avail));
   (width, height)
 }
@@ -726,9 +726,9 @@ pub fn synthesize(
   let avail_height = if device.mobile_ua {
     claimed_screen.1
   } else {
-    claimed_screen.1.saturating_sub(taskbar_height(device))
+    claimed_screen.1.saturating_sub(taskbar_height(&device))
   };
-  let (outer_w, outer_h) = window_size(device, claimed_screen);
+  let (outer_w, outer_h) = window_size(&device, claimed_screen);
 
   let ua = user_agent(&device, chrome_version);
   // Borrowed once, used in three places: the vendor/renderer strings go into
@@ -1052,8 +1052,8 @@ fn brand_violations(document: &Map<String, Value>, into: &mut Vec<String>) {
     ));
     return;
   }
-  let name = |entry: &Value| entry.get("brand").and_then(Value::as_str);
-  let version = |entry: &Value| entry.get("version").and_then(Value::as_str);
+  fn entry_brand(entry: &Value) -> Option<&str> { entry.get("brand").and_then(Value::as_str) } let name = entry_brand;
+  fn entry_version(entry: &Value) -> Option<&str> { entry.get("version").and_then(Value::as_str) } let version = entry_version;
   if name(&brands[0]) != Some("Chromium") {
     into.push("brands[0]: Chromium is the first entry".to_string());
   }
